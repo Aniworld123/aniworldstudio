@@ -163,7 +163,62 @@ async def create_tts(req: TTSRequest):
         convert_audio_format(raw_mp3, final_path, volume_db=req.volume_db)
 
     media_type = "audio/wav" if req.export_format == "wav" else "audio/mpeg"
+    # Lưu lịch sử file đã gen vào SQLite
+    import sqlite3, time
+    db_path = os.path.join(STUDIO_DATA_DIR, "studio.db")
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS render_history (id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT NOT NULL, voice_id TEXT NOT NULL, text_preview TEXT NOT NULL, created_at TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO render_history (filename, voice_id, text_preview, created_at) VALUES (?, ?, ?, ?)",
+            (os.path.basename(final_path), req.voice_id, req.text[:60], time.strftime("%Y-%m-%d %H:%M:%S")),
+        )
     return FileResponse(final_path, media_type=media_type, filename=f"voice_output.{req.export_format}")
+
+
+@app.post("/api/ai/test")
+async def test_ai_connection(req: AIRequest):
+    try:
+        res = await ai_client.generate(
+            provider=req.provider,
+            prompt="Reply with OK",
+            system_prompt="You are a connection tester. Reply only with OK.",
+            api_key=req.api_key,
+        )
+        return {"status": "ok", "provider": req.provider, "reply": res[:60]}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Kết nối thất bại: {str(e)}")
+
+
+@app.get("/api/history")
+def get_render_history():
+    import sqlite3
+    db_path = os.path.join(STUDIO_DATA_DIR, "studio.db")
+    with sqlite3.connect(db_path) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS render_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                filename TEXT NOT NULL,
+                voice_id TEXT NOT NULL,
+                text_preview TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        rows = conn.execute("SELECT * FROM render_history ORDER BY id DESC LIMIT 30").fetchall()
+        return [dict(r) for r in rows]
+
+
+@app.get("/api/history/file/{filename}")
+def download_history_file(filename: str):
+    safe_name = os.path.basename(filename)
+    path = os.path.join(OUTPUT_DIR, safe_name)
+    if not os.path.exists(path):
+        raise HTTPException(status_code=404, detail="File đã hết hạn hoặc bị xóa.")
+    return FileResponse(path, filename=safe_name)
 
 
 @app.post("/api/ai/generate")

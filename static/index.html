@@ -200,7 +200,11 @@
       </div>
       <div class="card">
         <p>Chọn <strong>Voice Generator</strong> để tạo giọng đọc ngay, hoặc mở <strong>AI Script Studio</strong> để viết kịch bản tự động.</p>
-        <button class="btn" onclick="showTab('tts', document.querySelectorAll('.nav-btn')[2])">Mở Voice Generator</button>
+        <button class="btn" onclick="showTab('tts', document.querySelectorAll('.nav-btn')[1])">Mở Voice Generator</button>
+      </div>
+      <div class="card">
+        <strong>Lịch sử file đã tạo</strong>
+        <div id="history_list" style="margin-top:0.6rem;">Đang tải lịch sử...</div>
       </div>
     </section>
 
@@ -470,7 +474,12 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
         <label>Anthropic Claude API Key</label><input type="password" id="key_claude" placeholder="sk-ant-..." />
         <label>OpenAI GPT API Key</label><input type="password" id="key_gpt" placeholder="sk-..." />
         <label>Fosta API Key</label><input type="password" id="key_fosta" placeholder="fosta-..." />
-        <button class="btn" onclick="saveKeys()">Lưu API Keys (trên trình duyệt)</button>
+        <button class="btn" onclick="saveKeys()">Lưu API Keys</button>
+        <button class="btn btn-sec" onclick="testAI('google')">Test Google</button>
+        <button class="btn btn-sec" onclick="testAI('claude')">Test Claude</button>
+        <button class="btn btn-sec" onclick="testAI('gpt')">Test GPT</button>
+        <button class="btn btn-sec" onclick="testAI('fosta')">Test Fosta</button>
+        <div id="api_test_status" style="margin-top:0.8rem;font-size:0.9rem;"></div>
       </div>
     </section>
 
@@ -501,11 +510,31 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       a.click();
     }
 
+    async function testAI(provider) {
+      const api_key = document.getElementById('key_' + provider).value;
+      api_test_status.innerText = `Đang kiểm tra kết nối ${provider}...`;
+      const res = await fetch('/api/ai/test', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ provider, api_key, prompt: 'ping' })
+      });
+      const data = await res.json();
+      api_test_status.innerText = res.ok ? `✅ ${provider}: Kết nối thành công!` : `❌ ${provider}: ${data.detail}`;
+    }
+
+    async function loadHistory() {
+      const data = await (await fetch('/api/history')).json();
+      history_list.innerHTML = data.map(h =>
+        `<div class="list-item"><span><strong>${h.voice_id}</strong> — ${h.text_preview}... <small style="color:var(--muted)">(${h.created_at})</small></span><a class="badge" href="/api/history/file/${h.filename}" download>Tải về</a></div>`
+      ).join('') || 'Chưa có file nào được tạo.';
+    }
+
     function showTab(id, btn) {
       document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
       document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
       document.getElementById(id).classList.add('active');
       if (btn) btn.classList.add('active');
+      if (id === 'overview') loadHistory();
       if (id === 'library') loadVoices();
       if (id === 'dict') loadDict();
       if (id === 'projects') loadProjects();

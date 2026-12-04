@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from vn_voice import ProsodyStyle, VOICE_PROFILES, VietVoiceSynthesizer
 from vn_voice.ai_providers import AIProviderClient
+from vn_voice.offline_ai import OfflineVoiceAI
 from vn_voice.audio_tools import (
     cleanup_old_files,
     concat_audio_ffmpeg,

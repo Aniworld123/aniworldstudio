@@ -27,6 +27,7 @@ class TTSRequest(BaseModel):
     text: str
     voice_id: str = "bac_nu"
     en_voice_id: str = "en_us_nu"
+    age_group: str = "adult"  # child | teen | adult | middle_aged | elder
     style: str = "natural"
     rate_offset: int = 0
     pitch_offset: int = 0
@@ -108,6 +109,7 @@ async def create_tts(req: TTSRequest):
         output_path=raw_mp3,
         rate_offset=req.rate_offset,
         pitch_offset=req.pitch_offset,
+        age_group=req.age_group,
     )
 
     final_path = raw_mp3
@@ -201,6 +203,45 @@ async def batch_generate(req: BatchRequest):
         await synth.synthesize_async(pron_dict.apply(text), out_path)
         outputs.append({"index": idx + 1, "file": fname})
     return {"count": len(outputs), "files": outputs}
+
+
+@app.post("/api/audio/edit")
+async def audio_edit(
+    audio_file: UploadFile = File(...),
+    volume_db: float = Form(0.0),
+    fade_in: float = Form(0.0),
+    fade_out: float = Form(0.0),
+    export_format: str = Form("mp3"),
+):
+    in_path = os.path.join(UPLOAD_DIR, f"edit_{uuid.uuid4().hex}_{audio_file.filename}")
+    ext = "wav" if export_format == "wav" else "mp3"
+    out_path = os.path.join(OUTPUT_DIR, f"edited_{uuid.uuid4().hex}.{ext}")
+    with open(in_path, "wb") as f:
+        f.write(await audio_file.read())
+    convert_audio_format(in_path, out_path, volume_db=volume_db, fade_in=fade_in, fade_out=fade_out)
+    media_type = "audio/wav" if ext == "wav" else "audio/mpeg"
+    return FileResponse(out_path, media_type=media_type, filename=f"edited_audio.{ext}")
+
+
+@app.post("/api/voice-clone")
+async def upload_voice_clone(
+    name: str = Form(...),
+    sample_file: UploadFile = File(...),
+):
+    clone_dir = os.path.join("studio_data", "voice_clones")
+    os.makedirs(clone_dir, exist_ok=True)
+    save_path = os.path.join(clone_dir, f"{name}_{sample_file.filename}")
+    with open(save_path, "wb") as f:
+        f.write(await sample_file.read())
+    return {"status": "saved", "name": name, "file": save_path}
+
+
+@app.get("/api/voice-clone")
+def list_voice_clones():
+    clone_dir = os.path.join("studio_data", "voice_clones")
+    if not os.path.exists(clone_dir):
+        return []
+    return sorted(os.listdir(clone_dir))
 
 
 @app.post("/api/audio/mix")

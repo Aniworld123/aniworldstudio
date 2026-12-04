@@ -3,40 +3,126 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VN Regional Voice Studio Pro</title>
+  <title>VN Regional Voice Studio Pro — Hi-Tech Edition</title>
   <style>
-    :root { --bg: #0b1120; --panel: #111827; --card: #1e293b; --accent: #38bdf8; --accent2: #0284c7; --text: #f1f5f9; --muted: #94a3b8; --border: #334155; }
-    * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); display: flex; height: 100vh; overflow: hidden; }
-    .sidebar { width: 260px; background: var(--panel); border-right: 1px solid var(--border); padding: 1.2rem; overflow-y: auto; flex-shrink: 0; }
-    .brand { font-size: 1.15rem; font-weight: 700; color: var(--accent); margin-bottom: 1.2rem; }
-    .nav-group { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 1.1rem 0 0.4rem; }
-    .nav-btn { width: 100%; text-align: left; background: transparent; border: none; color: var(--text); padding: 0.6rem 0.75rem; border-radius: 8px; cursor: pointer; font-size: 0.92rem; margin-bottom: 0.2rem; }
-    .nav-btn:hover { background: var(--card); }
-    .nav-btn.active { background: var(--accent2); color: #fff; font-weight: 600; }
-    .main { flex: 1; padding: 1.5rem 2rem; overflow-y: auto; }
-    .tab { display: none; max-width: 920px; }
-    .tab.active { display: block; }
-    h2 { margin-top: 0; color: var(--accent); }
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1.25rem; margin-bottom: 1rem; }
-    label { display: block; font-size: 0.88rem; font-weight: 600; color: #cbd5e1; margin-top: 0.8rem; }
-    input[type="text"], input[type="password"], input[type="number"], select, textarea {
-      width: 100%; margin-top: 0.35rem; padding: 0.65rem; border-radius: 8px; border: 1px solid var(--border); background: #0f172a; color: var(--text); font-size: 0.95rem;
+    :root {
+      --bg: #050814;
+      --panel: rgba(13, 20, 38, 0.92);
+      --card: rgba(20, 30, 56, 0.78);
+      --accent: #00f0ff;
+      --accent2: #0ea5e9;
+      --purple: #8b5cf6;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --border: rgba(0, 240, 255, 0.18);
     }
-    input[type="range"] { width: 100%; margin-top: 0.35rem; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at 15% 20%, rgba(14, 165, 233, 0.12), transparent 40%),
+                  radial-gradient(circle at 85% 80%, rgba(139, 92, 246, 0.12), transparent 40%),
+                  var(--bg);
+      color: var(--text);
+      display: flex;
+      height: 100vh;
+      overflow: hidden;
+    }
+    .sidebar {
+      width: 270px;
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      padding: 1.2rem;
+      overflow-y: auto;
+      flex-shrink: 0;
+      backdrop-filter: blur(12px);
+    }
+    .brand {
+      font-size: 1.15rem;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      background: linear-gradient(90deg, var(--accent), var(--purple));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 0.35rem;
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.72rem;
+      color: #34d399;
+      background: rgba(16, 185, 129, 0.1);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      padding: 0.2rem 0.6rem;
+      border-radius: 999px;
+      margin-bottom: 1rem;
+    }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: #34d399; box-shadow: 0 0 8px #34d399; }
+    .nav-group { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--accent); margin: 1.1rem 0 0.4rem; opacity: 0.85; }
+    .nav-btn {
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--text);
+      padding: 0.58rem 0.75rem;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.9rem;
+      margin-bottom: 0.25rem;
+      transition: all 0.2s ease;
+    }
+    .nav-btn:hover { background: rgba(0, 240, 255, 0.08); border-color: var(--border); }
+    .nav-btn.active {
+      background: linear-gradient(90deg, rgba(0, 240, 255, 0.18), rgba(139, 92, 246, 0.18));
+      border-color: var(--accent);
+      color: #fff;
+      font-weight: 600;
+      box-shadow: 0 0 12px rgba(0, 240, 255, 0.15);
+    }
+    .main { flex: 1; padding: 1.5rem 2rem; overflow-y: auto; }
+    .tab { display: none; max-width: 960px; }
+    .tab.active { display: block; animation: fadeIn 0.2s ease; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+    h2 { margin-top: 0; color: var(--accent); font-weight: 700; letter-spacing: 0.02em; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 1.3rem;
+      margin-bottom: 1rem;
+      backdrop-filter: blur(10px);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+    }
+    label { display: block; font-size: 0.85rem; font-weight: 600; color: #cbd5e1; margin-top: 0.8rem; }
+    input[type="text"], input[type="password"], input[type="number"], select, textarea {
+      width: 100%; margin-top: 0.35rem; padding: 0.65rem; border-radius: 8px;
+      border: 1px solid var(--border); background: rgba(5, 8, 20, 0.85); color: var(--text); font-size: 0.94rem;
+    }
+    input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px rgba(0, 240, 255, 0.15); }
+    input[type="range"] { width: 100%; margin-top: 0.35rem; accent-color: var(--accent); }
     .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
     .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1rem; }
-    .btn { margin-top: 1rem; padding: 0.75rem 1.25rem; border: none; border-radius: 8px; background: var(--accent2); color: #fff; font-weight: 600; cursor: pointer; font-size: 0.95rem; }
-    .btn:hover { background: #0369a1; }
-    .btn-sec { background: #334155; }
-    audio { width: 100%; margin-top: 1rem; }
-    .badge { display: inline-block; padding: 0.2rem 0.55rem; border-radius: 999px; font-size: 0.75rem; background: #0f172a; color: var(--accent); border: 1px solid var(--border); }
-    .list-item { display: flex; justify-content: space-between; align-items: center; padding: 0.55rem 0; border-bottom: 1px solid var(--border); }
+    .btn {
+      margin-top: 1rem; padding: 0.75rem 1.35rem; border: none; border-radius: 8px;
+      background: linear-gradient(90deg, var(--accent2), var(--purple));
+      color: #fff; font-weight: 600; cursor: pointer; font-size: 0.95rem;
+      box-shadow: 0 0 15px rgba(14, 165, 233, 0.3);
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    .btn:hover { transform: translateY(-1px); box-shadow: 0 0 20px rgba(0, 240, 255, 0.45); }
+    .btn-sec { background: #334155; box-shadow: none; }
+    audio { width: 100%; margin-top: 1rem; border-radius: 8px; }
+    .badge { display: inline-block; padding: 0.2rem 0.55rem; border-radius: 999px; font-size: 0.75rem; background: rgba(0, 240, 255, 0.1); color: var(--accent); border: 1px solid var(--border); }
+    .list-item { display: flex; justify-content: space-between; align-items: center; padding: 0.6rem 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
   </style>
 </head>
 <body>
   <aside class="sidebar">
-    <div class="brand">VN Voice Studio Pro</div>
+    <div class="brand">VN VOICE STUDIO PRO</div>
+    <div class="status-pill"><span class="dot"></span> Neural Engine Ready</div>
+
     <div class="nav-group">Voice Studio cơ bản</div>
     <button class="nav-btn active" onclick="showTab('tts', this)">1. Text-to-Speech</button>
     <button class="nav-btn" onclick="showTab('library', this)">2. Thư viện giọng đọc</button>
@@ -64,7 +150,7 @@
       <div class="card">
         <label>Nội dung văn bản (dùng *từ* để nhấn, [en]...[/en] cho tiếng Anh)</label>
         <textarea id="tts_text" rows="5">Xin chào! Hôm nay chúng ta sẽ cùng trải nghiệm [en]VN Regional Voice Studio[/en] với giọng đọc *vô cùng tự nhiên* và truyền cảm.</textarea>
-        <div class="grid2">
+        <div class="grid3">
           <div>
             <label>Giọng vùng miền (Việt)</label>
             <select id="tts_voice">
@@ -74,6 +160,16 @@
               <option value="trung_nam">Quốc Bảo (Miền Trung - Nam)</option>
               <option value="nam_nu">Ngọc Lan (Miền Nam - Nữ)</option>
               <option value="nam_nam">Minh Tuấn (Miền Nam - Nam)</option>
+            </select>
+          </div>
+          <div>
+            <label>Độ tuổi giọng nói</label>
+            <select id="tts_age">
+              <option value="child">Trẻ em (Cao, trong trẻo)</option>
+              <option value="teen">Thiếu niên (Trẻ trung)</option>
+              <option value="adult" selected>Thanh niên / Trưởng thành</option>
+              <option value="middle_aged">Trung niên (Chững chạc)</option>
+              <option value="elder">Cao tuổi (Trầm ấm, chậm rãi)</option>
             </select>
           </div>
           <div>
@@ -164,7 +260,20 @@
     <section id="editor" class="tab">
       <h2>Audio Editor cơ bản &amp; Xuất MP3/WAV</h2>
       <div class="card">
-        <p>Sử dụng trực tiếp thanh trượt <strong>Âm lượng (dB)</strong> và <strong>Định dạng xuất (MP3/WAV)</strong> trong tab Text-to-Speech, hoặc trộn nhạc nền tại tab Audio Mixing.</p>
+        <label>Chọn file Audio cần chỉnh sửa (MP3/WAV)</label>
+        <input type="file" id="ed_file" accept="audio/*" />
+        <div class="grid3">
+          <div><label>Âm lượng (dB)</label><input type="number" id="ed_vol" value="0" step="1" min="-20" max="20" /></div>
+          <div><label>Fade In (giây)</label><input type="number" id="ed_fin" value="0" step="0.5" min="0" max="10" /></div>
+          <div><label>Fade Out (giây)</label><input type="number" id="ed_fout" value="0" step="0.5" min="0" max="10" /></div>
+        </div>
+        <label>Định dạng xuất</label>
+        <select id="ed_fmt">
+          <option value="mp3">MP3</option>
+          <option value="wav">WAV</option>
+        </select>
+        <button class="btn" onclick="runAudioEdit()">Xử lý &amp; Xuất Audio</button>
+        <audio id="ed_player" controls style="display:none;"></audio>
       </div>
     </section>
 
@@ -180,7 +289,7 @@
           <option value="fosta">Fosta AI</option>
         </select>
         <label>Đoạn văn bản cần đạo diễn giọng đọc</label>
-        <textarea id="dir_prompt" rows="4" placeholder="Dán kịch bản vào đây để AI gợi ý vùng miền, tốc độ, cao độ và chỗ nhấn nhá..."></textarea>
+        <textarea id="dir_prompt" rows="4" placeholder="Dán kịch bản vào đây để AI gợi ý vùng miền, độ tuổi, tốc độ, cao độ và chỗ nhấn nhá..."></textarea>
         <button class="btn" onclick="runAI('voice_director', 'dir_provider', 'dir_prompt', 'dir_result')">Phân tích &amp; Đạo diễn</button>
         <label>Gợi ý từ AI Voice Director</label>
         <textarea id="dir_result" rows="6"></textarea>
@@ -203,10 +312,13 @@ nam_nam | Chào Hoài My, mọi thứ đang rất ổn, team vừa hoàn thành 
     <section id="cloning" class="tab">
       <h2>Voice Cloning</h2>
       <div class="card">
-        <p>Tải lên mẫu giọng (10-30 giây WAV/MP3) để tạo profile giọng cá nhân hóa (tích hợp API Fosta / ElevenLabs).</p>
-        <input type="file" accept="audio/*" />
-        <button class="btn" onclick="alert('Đã lưu mẫu giọng vào hàng đợi xử lý Voice Cloning!')">Tạo Voice Clone</button>
+        <label>Tên giọng Clone</label>
+        <input type="text" id="clone_name" placeholder="Ví dụ: Giong_Cua_Toi" />
+        <label>File mẫu giọng (10-30 giây WAV/MP3)</label>
+        <input type="file" id="clone_file" accept="audio/*" />
+        <button class="btn" onclick="uploadClone()">Lưu mẫu Voice Clone</button>
       </div>
+      <div class="card" id="clone_list"></div>
     </section>
 
     <!-- Audio Mixing -->
@@ -278,6 +390,7 @@ Hôm nay chúng tôi có chương trình khuyến mãi đặc biệt.</textarea>
       if (id === 'library') loadVoices();
       if (id === 'dict') loadDict();
       if (id === 'projects') loadProjects();
+      if (id === 'cloning') loadClones();
     }
 
     function saveKeys() {
@@ -300,8 +413,8 @@ Hôm nay chúng tôi có chương trình khuyến mãi đặc biệt.</textarea>
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
           text: tts_text.value, voice_id: tts_voice.value, en_voice_id: tts_en_voice.value,
-          style: tts_style.value, rate_offset: +tts_rate.value, pitch_offset: +tts_pitch.value,
-          volume_db: +tts_vol.value, export_format: tts_format.value
+          age_group: tts_age.value, style: tts_style.value, rate_offset: +tts_rate.value,
+          pitch_offset: +tts_pitch.value, volume_db: +tts_vol.value, export_format: tts_format.value
         })
       });
       if (!res.ok) return alert(await res.text());
@@ -342,6 +455,32 @@ Hôm nay chúng tôi có chương trình khuyến mãi đặc biệt.</textarea>
       dict_word.value = ''; dict_pron.value = ''; loadDict();
     }
     async function delDict(w) { await fetch('/api/dictionary/' + encodeURIComponent(w), { method:'DELETE' }); loadDict(); }
+
+    async function runAudioEdit() {
+      const fd = new FormData();
+      fd.append('audio_file', ed_file.files[0]);
+      fd.append('volume_db', ed_vol.value);
+      fd.append('fade_in', ed_fin.value);
+      fd.append('fade_out', ed_fout.value);
+      fd.append('export_format', ed_fmt.value);
+      const res = await fetch('/api/audio/edit', { method:'POST', body: fd });
+      if (!res.ok) return alert(await res.text());
+      ed_player.src = URL.createObjectURL(await res.blob());
+      ed_player.style.display = 'block'; ed_player.play();
+    }
+
+    async function uploadClone() {
+      const fd = new FormData();
+      fd.append('name', clone_name.value);
+      fd.append('sample_file', clone_file.files[0]);
+      const res = await fetch('/api/voice-clone', { method:'POST', body: fd });
+      if (!res.ok) return alert(await res.text());
+      loadClones();
+    }
+    async function loadClones() {
+      const data = await (await fetch('/api/voice-clone')).json();
+      clone_list.innerHTML = data.map(f => `<div class="list-item"><span>${f}</span><span class="badge">Saved</span></div>`).join('') || 'Chưa có mẫu giọng nào.';
+    }
 
     async function runDialogue() {
       const lines = dlg_lines.value.split('\n').filter(l => l.includes('|')).map(l => {
@@ -387,7 +526,7 @@ Hôm nay chúng tôi có chương trình khuyến mãi đặc biệt.</textarea>
       proj_list.innerHTML = data.map(p => `<div class="list-item"><span><strong>${p.name}</strong> (${p.id})</span><span class="badge">${p.versions_count} phiên bản</span></div>`).join('') || 'Chưa có dự án nào.';
     }
     async function saveProject() {
-      await fetch('/api/projects', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ project_id: proj_id.value, name: proj_name.value, payload: { text: tts_text.value, voice: tts_voice.value } }) });
+      await fetch('/api/projects', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ project_id: proj_id.value, name: proj_name.value, payload: { text: tts_text.value, voice: tts_voice.value, age: tts_age.value } }) });
       loadProjects();
     }
   </script>

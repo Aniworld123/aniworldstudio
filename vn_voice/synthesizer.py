@@ -19,6 +19,15 @@ def _adjust_hz(base: str, offset: int) -> str:
     return f"{val:+d}Hz"
 
 
+AGE_PRESETS = {
+    "child": {"rate_offset": 5, "pitch_offset": 14},
+    "teen": {"rate_offset": 4, "pitch_offset": 8},
+    "adult": {"rate_offset": 0, "pitch_offset": 0},
+    "middle_aged": {"rate_offset": -3, "pitch_offset": -5},
+    "elder": {"rate_offset": -10, "pitch_offset": -10},
+}
+
+
 class VietVoiceSynthesizer:
     """
     Bộ tổng hợp giọng nói tiếng Việt theo vùng miền & song ngữ Anh-Việt.
@@ -41,14 +50,16 @@ class VietVoiceSynthesizer:
         output_path: str,
         rate_offset: int = 0,
         pitch_offset: int = 0,
+        age_group: str = "adult",
     ) -> str:
         """Tổng hợp giọng nói bất đồng bộ và lưu ra file audio (.mp3)."""
         os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
         segments = build_ssml_segments(text, self.style)
         preset = STYLE_PRESETS.get(self.style, STYLE_PRESETS[ProsodyStyle.NATURAL])
+        age_preset = AGE_PRESETS.get(age_group, AGE_PRESETS["adult"])
 
-        total_rate_offset = preset["rate_offset"] + rate_offset
-        total_pitch_offset = preset["pitch_offset"] + pitch_offset
+        total_rate_offset = preset["rate_offset"] + age_preset["rate_offset"] + rate_offset
+        total_pitch_offset = preset["pitch_offset"] + age_preset["pitch_offset"] + pitch_offset
 
         audio_chunks = bytearray()
 

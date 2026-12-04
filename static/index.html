@@ -142,6 +142,10 @@
     }
     .btn:hover { transform: translateY(-1px); box-shadow: 0 0 20px rgba(0, 240, 255, 0.45); }
     .btn-sec { background: #334155; box-shadow: none; }
+    .model-row { display: flex; gap: 8px; align-items: center; }
+    .model-row select { flex: 1; }
+    .model-row .btn { margin: 0; flex: none; }
+    .ai-status { margin-top: 0.6rem; font-size: 0.85rem; color: var(--muted); min-height: 1em; }
     audio { width: 100%; margin-top: 1rem; border-radius: 8px; }
     .badge { display: inline-block; padding: 0.2rem 0.55rem; border-radius: 999px; font-size: 0.75rem; background: rgba(0, 240, 255, 0.1); color: var(--accent); border: 1px solid var(--border); }
     .list-item { display: flex; justify-content: space-between; align-items: center; padding: 0.6rem 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
@@ -188,8 +192,6 @@
 
     <div class="nav-group">6. PROJECT MANAGER</div>
     <button class="nav-btn" onclick="showTab('projects', this)">Dự án &amp; Phiên bản</button>
-    <!-- Settings & API đã ẩn: Fosta được cấu hình sẵn qua biến môi trường (FOSTA_API_KEY / FOSTA_BASE_URL / FOSTA_MODEL) -->
-    <button class="nav-btn" onclick="showTab('apis', this)" style="display:none">Settings &amp; API</button>
   </aside>
 
   <main class="main">
@@ -199,7 +201,7 @@
       <div class="grid3">
         <div class="card"><strong>Giọng vùng miền</strong><p style="color:var(--muted)">Bắc - Trung - Nam &amp; Song ngữ Anh - Việt</p></div>
         <div class="card"><strong>6 Preset chuyên nghiệp</strong><p style="color:var(--muted)">Corporate, Commercial, Event, Documentary, News, Podcast</p></div>
-        <div class="card"><strong>AI Voice Production</strong><p style="color:var(--muted)">Google Gemini, Claude, GPT, Fosta</p></div>
+        <div class="card"><strong>AI Voice Production</strong><p style="color:var(--muted)">Fosta AI — chọn model GPT / Claude</p></div>
       </div>
       <div class="card">
         <p>Chọn <strong>Voice Generator</strong> để tạo giọng đọc ngay, hoặc mở <strong>AI Script Studio</strong> để viết kịch bản tự động.</p>
@@ -320,19 +322,17 @@
     <section id="script" class="tab">
       <h2>Script Writer (AI Biên kịch)</h2>
       <div class="card">
-        <label>Chọn AI Provider</label>
-        <select id="sw_provider">
-          <option value="offline">Offline AI (Nội bộ - Không cần mạng)</option>
-          <option value="google">Google Gemini</option>
-          <option value="claude">Anthropic Claude</option>
-          <option value="gpt">OpenAI GPT</option>
-          <option value="fosta">Fosta AI</option>
-        </select>
+        <label>Model AI (Fosta)</label>
+        <div class="model-row">
+          <select id="sw_provider" class="ai-model-select"><option value="">Đang tải model...</option></select>
+          <button class="btn btn-sec" onclick="loadModels(true)" title="Tải lại danh sách model từ Fosta">⟳</button>
+        </div>
         <label>Yêu cầu kịch bản</label>
         <textarea id="sw_prompt" rows="4" placeholder="Ví dụ: Viết kịch bản review cà phê Sài Gòn dài 100 chữ, có xen kẽ tiếng Anh..."></textarea>
         <button class="btn" onclick="runAI('script_writer', 'sw_provider', 'sw_prompt', 'sw_result')">Tạo kịch bản</button>
         <button class="btn" id="sw_tts_btn" onclick="generateVoiceFromScript()">Tạo Voice ngay</button>
         <button class="btn btn-sec" onclick="applyScriptToTTS()">Đưa vào Voice Generator</button>
+        <div id="sw_result_status" class="ai-status"></div>
         <label>Kết quả</label>
         <textarea id="sw_result" rows="6"></textarea>
         <audio id="sw_player" controls style="display:none;"></audio>
@@ -377,17 +377,15 @@
     <section id="director" class="tab">
       <h2>AI Voice Director</h2>
       <div class="card">
-        <label>Chọn AI Provider</label>
-        <select id="dir_provider">
-          <option value="offline">Offline AI (Nội bộ - Không cần mạng)</option>
-          <option value="google">Google Gemini</option>
-          <option value="claude">Anthropic Claude</option>
-          <option value="gpt">OpenAI GPT</option>
-          <option value="fosta">Fosta AI</option>
-        </select>
+        <label>Model AI (Fosta)</label>
+        <div class="model-row">
+          <select id="dir_provider" class="ai-model-select"><option value="">Đang tải model...</option></select>
+          <button class="btn btn-sec" onclick="loadModels(true)" title="Tải lại danh sách model từ Fosta">⟳</button>
+        </div>
         <label>Đoạn văn bản cần đạo diễn giọng đọc</label>
         <textarea id="dir_prompt" rows="4" placeholder="Dán kịch bản vào đây để AI gợi ý vùng miền, độ tuổi, tốc độ, cao độ và chỗ nhấn nhá..."></textarea>
         <button class="btn" onclick="runAI('voice_director', 'dir_provider', 'dir_prompt', 'dir_result')">Phân tích &amp; Đạo diễn</button>
+        <div id="dir_result_status" class="ai-status"></div>
         <label>Gợi ý từ AI Voice Director</label>
         <textarea id="dir_result" rows="6"></textarea>
       </div>
@@ -481,35 +479,6 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       </div>
     </section>
 
-    <!-- APIs -->
-    <section id="apis" class="tab">
-      <h2>Kết nối API (Google, Claude, GPT, Fosta)</h2>
-      <div class="card">
-        <label>Google Gemini API Key</label><input type="password" id="key_google" placeholder="AIza..." />
-        <label>Anthropic Claude API Key</label><input type="password" id="key_claude" placeholder="sk-ant-..." />
-        <label>OpenAI GPT API Key</label><input type="password" id="key_gpt" placeholder="sk-..." />
-        <label>Fosta API Key</label><input type="password" id="key_fosta" placeholder="sk-..." />
-        <label>Fosta Base URL</label><input type="text" id="url_fosta" value="https://codex.fosta.app/v1" placeholder="https://codex.fosta.app/v1" />
-        <label>Fosta Model</label>
-        <div style="display:flex;gap:8px;align-items:center;">
-          <select id="model_fosta" style="flex:1">
-            <option value="gpt-6.2-sol">gpt-6.2-sol</option>
-            <option value="gpt-6.2-astra">gpt-6.2-astra</option>
-            <option value="gpt-6-luna">gpt-6-luna</option>
-            <option value="claude-opus-5-5">claude-opus-5-5</option>
-            <option value="claude-sonnet-5">claude-sonnet-5</option>
-            <option value="claude-fable-5-1">claude-fable-5-1</option>
-          </select>
-          <button class="btn btn-sec" style="margin:0" onclick="loadFostaModels()">Tải danh sách model</button>
-        </div>
-        <button class="btn" onclick="saveKeys()">Lưu API Keys</button>
-        <button class="btn btn-sec" onclick="testAI('google')">Test Google</button>
-        <button class="btn btn-sec" onclick="testAI('claude')">Test Claude</button>
-        <button class="btn btn-sec" onclick="testAI('gpt')">Test GPT</button>
-        <button class="btn btn-sec" onclick="testAI('fosta')">Test Fosta</button>
-        <div id="api_test_status" style="margin-top:0.8rem;font-size:0.9rem;"></div>
-      </div>
-    </section>
 
     <footer style="margin-top: 2.5rem; padding-top: 1rem; border-top: 1px solid var(--border); text-align: center; font-size: 0.85rem; color: var(--muted);">
       Bản quyền thuộc <strong>Aniworld</strong> - <a href="mailto:ductin117@gmail.com" style="color: var(--accent2); text-decoration: none;">ductin117@gmail.com</a>
@@ -561,35 +530,33 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       a.click();
     }
 
-    async function testAI(provider) {
-      const api_key = document.getElementById('key_' + provider).value;
-      const api_url = (provider === 'fosta') ? document.getElementById('url_fosta').value : null;
-      const model = (provider === 'fosta') ? document.getElementById('model_fosta').value : null;
-      api_test_status.innerText = `Đang kiểm tra kết nối ${provider}${model ? ' (' + model + ')' : ''}...`;
-      const res = await fetch('/api/ai/test', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ provider, api_key, api_url, model, prompt: 'ping' })
+    // Danh sách model lấy trực tiếp từ Fosta (GET /api/ai/models); "offline" = Offline AI nội bộ
+    async function loadModels(refresh = false) {
+      const selects = document.querySelectorAll('.ai-model-select');
+      let models = [], def = '', err = '';
+      try {
+        const res = await fetch('/api/ai/models' + (refresh ? '?refresh=true' : ''));
+        const data = await res.json();
+        if (res.ok) { models = data.models; def = data.default; } else { err = data.detail; }
+      } catch (e) { err = String(e); }
+      const saved = localStorage.getItem('ai_model');
+      selects.forEach(sel => {
+        const current = sel.value || saved || def;
+        sel.innerHTML = models.map(m => `<option value="${m}">${m}</option>`).join('')
+          + '<option value="offline">Offline AI (Nội bộ - Không cần mạng)</option>';
+        sel.value = [...models, 'offline'].includes(current) ? current : (models.length ? def : 'offline');
       });
-      const data = await res.json();
-      api_test_status.innerText = res.ok ? `✅ ${provider}${model ? ' (' + model + ')' : ''}: Kết nối thành công! Trả lời: ${data.reply}` : `❌ ${provider}: ${data.detail}`;
+      document.querySelectorAll('.ai-status').forEach(s => {
+        s.innerText = err ? `⚠️ Không tải được model Fosta: ${err}` : '';
+      });
     }
 
-    async function loadFostaModels() {
-      const sel = document.getElementById('model_fosta');
-      const current = sel.value;
-      api_test_status.innerText = 'Đang tải danh sách model Fosta...';
-      const res = await fetch('/api/ai/fosta/models', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ api_key: key_fosta.value, api_url: url_fosta.value })
-      });
-      const data = await res.json();
-      if (!res.ok) { api_test_status.innerText = `❌ fosta: ${data.detail}`; return; }
-      sel.innerHTML = data.models.map(m => `<option value="${m}">${m}</option>`).join('');
-      if (data.models.includes(current)) sel.value = current;
-      api_test_status.innerText = `✅ Fosta: ${data.models.length} model — ${data.models.join(', ')}`;
-    }
+    document.addEventListener('change', e => {
+      if (e.target.classList && e.target.classList.contains('ai-model-select')) {
+        localStorage.setItem('ai_model', e.target.value);
+        document.querySelectorAll('.ai-model-select').forEach(s => { if (s !== e.target) s.value = e.target.value; });
+      }
+    });
 
     async function loadHistory() {
       const data = await (await fetch('/api/history')).json();
@@ -612,27 +579,11 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       if (id === 'cloning') loadClones();
     }
 
-    function saveKeys() {
-      ['google','claude','gpt','fosta'].forEach(p => {
-        localStorage.setItem('api_key_' + p, document.getElementById('key_' + p).value);
-      });
-      localStorage.setItem('fosta_url', url_fosta.value);
-      localStorage.setItem('fosta_model', model_fosta.value);
-      alert('Đã lưu API Keys!');
-    }
-
     window.onload = () => {
-      ['google','claude','gpt','fosta'].forEach(p => {
-        const v = localStorage.getItem('api_key_' + p);
-        if (v) document.getElementById('key_' + p).value = v;
-      });
-      const fu = localStorage.getItem('fosta_url');
-      if (fu) url_fosta.value = fu;
-      const fm = localStorage.getItem('fosta_model');
-      if (fm) {
-        if (![...model_fosta.options].some(o => o.value === fm)) model_fosta.add(new Option(fm, fm));
-        model_fosta.value = fm;
-      }
+      // Dọn key cũ của các provider đã bỏ (Google/Claude/GPT) khỏi trình duyệt
+      ['google','claude','gpt','fosta'].forEach(p => localStorage.removeItem('api_key_' + p));
+      ['fosta_url','fosta_model'].forEach(k => localStorage.removeItem(k));
+      loadModels();
     };
 
     function toggleLangMode() {
@@ -677,18 +628,18 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
     }
 
     async function runAI(mode, provId, promptId, outId) {
-      const provider = document.getElementById(provId).value;
-      const api_key = localStorage.getItem('api_key_' + provider) || '';
-      const api_url = provider === 'fosta' ? url_fosta.value : null;
-      const model = provider === 'fosta' ? model_fosta.value : null;
+      const model = document.getElementById(provId).value || null;
+      const status = document.getElementById(outId + '_status');
+      if (status) status.innerText = `⏳ Đang gọi ${model === 'offline' ? 'Offline AI' : 'Fosta (' + (model || 'mặc định') + ')'}...`;
       const res = await fetch('/api/ai/generate', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ provider, api_key, api_url, model, prompt: document.getElementById(promptId).value, mode })
+        body: JSON.stringify({ model, prompt: document.getElementById(promptId).value, mode })
       });
       const data = await res.json();
-      if (!res.ok) return alert(data.detail || 'Lỗi AI API');
+      if (!res.ok) { if (status) status.innerText = ''; return alert(data.detail || 'Lỗi AI API'); }
       document.getElementById(outId).value = data.result;
+      if (status) status.innerText = data.fallback ? `⚠️ ${data.error}` : `✅ Tạo bởi: ${data.model}`;
     }
 
     async function loadDict() {

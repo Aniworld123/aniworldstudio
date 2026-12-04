@@ -78,6 +78,7 @@ class TTSRequest(BaseModel):
 class AIRequest(BaseModel):
     provider: str  # google | claude | gpt | fosta
     api_key: Optional[str] = None
+    api_url: Optional[str] = None
     prompt: str
     mode: str = "script_writer"  # script_writer | voice_director | dialogue
 
@@ -228,6 +229,7 @@ async def test_ai_connection(req: AIRequest):
             prompt="Reply with OK",
             system_prompt="You are a connection tester. Reply only with OK.",
             api_key=req.api_key,
+            api_url=req.api_url,
         )
         return {"status": "ok", "provider": req.provider, "reply": res[:60]}
     except Exception as e:

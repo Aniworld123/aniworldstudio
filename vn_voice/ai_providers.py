@@ -23,6 +23,7 @@ class AIProviderClient:
         prompt: str,
         system_prompt: str = "Bạn là chuyên gia biên kịch và đạo diễn giọng đọc (AI Voice Director) tiếng Việt & Anh.",
         api_key: Optional[str] = None,
+        api_url: Optional[str] = None,
     ) -> str:
         key = (api_key or self.keys.get(provider, "")).strip()
         if not key:

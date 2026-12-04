@@ -482,6 +482,7 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
         <label>Anthropic Claude API Key</label><input type="password" id="key_claude" placeholder="sk-ant-..." />
         <label>OpenAI GPT API Key</label><input type="password" id="key_gpt" placeholder="sk-..." />
         <label>Fosta API Key</label><input type="password" id="key_fosta" placeholder="fosta-..." />
+        <label>Fosta API URL (nếu dùng endpoint riêng)</label><input type="text" id="url_fosta" placeholder="https://api.fosta.ai/v1/chat/completions" />
         <button class="btn" onclick="saveKeys()">Lưu API Keys</button>
         <button class="btn btn-sec" onclick="testAI('google')">Test Google</button>
         <button class="btn btn-sec" onclick="testAI('claude')">Test Claude</button>
@@ -520,11 +521,12 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
 
     async function testAI(provider) {
       const api_key = document.getElementById('key_' + provider).value;
+      const api_url = (provider === 'fosta') ? document.getElementById('url_fosta').value : null;
       api_test_status.innerText = `Đang kiểm tra kết nối ${provider}...`;
       const res = await fetch('/api/ai/test', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ provider, api_key, prompt: 'ping' })
+        body: JSON.stringify({ provider, api_key, api_url, prompt: 'ping' })
       });
       const data = await res.json();
       api_test_status.innerText = res.ok ? `✅ ${provider}: Kết nối thành công!` : `❌ ${provider}: ${data.detail}`;

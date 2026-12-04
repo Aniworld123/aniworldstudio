@@ -27,7 +27,7 @@ def wait_for_server(port: int, timeout: float = 15.0) -> bool:
 
 
 def start_server(port: int):
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    uvicorn.run(app, host="127.0.0.1", port=port, log_config=None)
 
 
 if __name__ == "__main__":

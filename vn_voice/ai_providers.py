@@ -1,10 +1,13 @@
 import json
 import os
-from typing import Dict, List, Optional
+import time
+from typing import List, Optional
+
 import httpx
 
 FOSTA_DEFAULT_BASE_URL = "https://codex.fosta.app/v1"
 FOSTA_DEFAULT_MODEL = "gpt-6.2-sol"
+_MODELS_CACHE_SECONDS = 300
 
 
 def fosta_base_url(api_url: Optional[str] = None) -> str:
@@ -33,102 +36,62 @@ def _raise_with_detail(res: httpx.Response) -> None:
 
 class AIProviderClient:
     """
-    Kết nối API đa nền tảng: Google Gemini, Anthropic Claude, OpenAI GPT, Fosta.
+    Kết nối AI qua Fosta (API tương thích OpenAI).
     Dùng cho Script Writer, AI Voice Director, Multi-Voice Dialogue.
+    Cấu hình qua biến môi trường: FOSTA_API_KEY, FOSTA_BASE_URL, FOSTA_MODEL.
     """
 
-    def __init__(self, keys: Optional[Dict[str, str]] = None):
-        self.keys = keys or {
-            "google": os.getenv("GOOGLE_API_KEY", ""),
-            "claude": os.getenv("ANTHROPIC_API_KEY", ""),
-            "gpt": os.getenv("OPENAI_API_KEY", ""),
-            "fosta": os.getenv("FOSTA_API_KEY", ""),
-        }
+    def __init__(self, api_key: Optional[str] = None):
+        self.api_key = api_key if api_key is not None else os.getenv("FOSTA_API_KEY", "")
+        self._models_cache: List[str] = []
+        self._models_cache_at = 0.0
+
+    def _key(self, api_key: Optional[str] = None) -> str:
+        key = (api_key or self.api_key or os.getenv("FOSTA_API_KEY", "")).strip()
+        if not key:
+            raise ValueError("Chưa cấu hình FOSTA_API_KEY.")
+        return key
+
+    @staticmethod
+    def default_model() -> str:
+        return (os.getenv("FOSTA_MODEL") or FOSTA_DEFAULT_MODEL).strip()
 
     async def generate(
         self,
-        provider: str,
         prompt: str,
         system_prompt: str = "Bạn là chuyên gia biên kịch và đạo diễn giọng đọc (AI Voice Director) tiếng Việt & Anh.",
+        model: Optional[str] = None,
         api_key: Optional[str] = None,
         api_url: Optional[str] = None,
-        model: Optional[str] = None,
     ) -> str:
-        key = (api_key or self.keys.get(provider, "")).strip()
-        if not key:
-            raise ValueError(f"Chưa cấu hình API Key cho '{provider}'. Vui lòng nhập key trong mục Cài đặt API.")
+        key = self._key(api_key)
+        payload = {
+            "model": (model or self.default_model()).strip(),
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": prompt},
+            ],
+            "stream": False,
+        }
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            res = await client.post(
+                f"{fosta_base_url(api_url)}/chat/completions",
+                headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                json=payload,
+            )
+            _raise_with_detail(res)
+            data = _parse_json_lenient(res.text)
+            return data["choices"][0]["message"]["content"]
 
-        timeout = 120.0 if provider == "fosta" else 45.0
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            if provider == "google":
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={key}"
-                payload = {
-                    "contents": [{"parts": [{"text": f"{system_prompt}\n\n{prompt}"}]}]
-                }
-                res = await client.post(url, json=payload)
-                res.raise_for_status()
-                data = res.json()
-                return data["candidates"][0]["content"]["parts"][0]["text"]
-
-            elif provider == "claude":
-                url = "https://api.anthropic.com/v1/messages"
-                headers = {
-                    "x-api-key": key,
-                    "anthropic-version": "2023-06-01",
-                    "content-type": "application/json",
-                }
-                payload = {
-                    "model": "claude-3-5-sonnet-20241022",
-                    "max_tokens": 1500,
-                    "system": system_prompt,
-                    "messages": [{"role": "user", "content": prompt}],
-                }
-                res = await client.post(url, headers=headers, json=payload)
-                res.raise_for_status()
-                data = res.json()
-                return data["content"][0]["text"]
-
-            elif provider == "gpt":
-                url = "https://api.openai.com/v1/chat/completions"
-                headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-                payload = {
-                    "model": "gpt-4o-mini",
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": prompt},
-                    ],
-                }
-                res = await client.post(url, headers=headers, json=payload)
-                res.raise_for_status()
-                data = res.json()
-                return data["choices"][0]["message"]["content"]
-
-            elif provider == "fosta":
-                # Fosta: endpoint tương thích OpenAI (base URL + /chat/completions)
-                url = f"{fosta_base_url(api_url)}/chat/completions"
-                headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-                payload = {
-                    "model": (model or os.getenv("FOSTA_MODEL") or FOSTA_DEFAULT_MODEL).strip(),
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": prompt},
-                    ],
-                    "stream": False,
-                }
-                res = await client.post(url, headers=headers, json=payload)
-                _raise_with_detail(res)
-                data = _parse_json_lenient(res.text)
-                return data["choices"][0]["message"]["content"]
-
-            else:
-                raise ValueError(f"Provider không hỗ trợ: {provider}")
-
-    async def list_fosta_models(self, api_key: Optional[str] = None, api_url: Optional[str] = None) -> List[str]:
-        key = (api_key or self.keys.get("fosta", "")).strip()
-        if not key:
-            raise ValueError("Chưa cấu hình API Key cho 'fosta'.")
+    async def list_models(self, api_key: Optional[str] = None, api_url: Optional[str] = None, refresh: bool = False) -> List[str]:
+        """Lấy danh sách model từ Fosta (/models), có cache 5 phút."""
+        if not refresh and self._models_cache and time.time() - self._models_cache_at < _MODELS_CACHE_SECONDS:
+            return self._models_cache
+        key = self._key(api_key)
         async with httpx.AsyncClient(timeout=20.0) as client:
             res = await client.get(f"{fosta_base_url(api_url)}/models", headers={"Authorization": f"Bearer {key}"})
             _raise_with_detail(res)
             data = _parse_json_lenient(res.text)
-            return [m["id"] for m in data.get("data", [])]
+        self._models_cache = [m["id"] for m in data.get("data", [])]
+        self._models_cache_at = time.time()
+        return self._models_cache

@@ -68,15 +68,27 @@ class VietVoiceSynthesizer:
             rate = _adjust_percent(profile.default_rate, total_rate_offset)
             pitch = _adjust_hz(profile.default_pitch, total_pitch_offset)
 
-            communicate = edge_tts.Communicate(
-                text=seg_text,
-                voice=profile.edge_voice,
-                rate=rate,
-                pitch=pitch,
-            )
-            async for chunk in communicate.stream():
-                if chunk["type"] == "audio":
-                    audio_chunks.extend(chunk["data"])
+            try:
+                communicate = edge_tts.Communicate(
+                    text=seg_text,
+                    voice=profile.edge_voice,
+                    rate=rate,
+                    pitch=pitch,
+                )
+                async for chunk in communicate.stream():
+                    if chunk["type"] == "audio":
+                        audio_chunks.extend(chunk["data"])
+            except Exception:
+                # Offline fallback: dùng pyttsx3 / hệ điều hành khi mất mạng
+                import pyttsx3
+                engine = pyttsx3.init()
+                tmp_wav = output_path + ".offline.wav"
+                engine.save_to_file(seg_text, tmp_wav)
+                engine.runAndWait()
+                if os.path.exists(tmp_wav):
+                    with open(tmp_wav, "rb") as f:
+                        audio_chunks.extend(f.read())
+                    os.remove(tmp_wav)
 
         with open(output_path, "wb") as f:
             f.write(audio_chunks)

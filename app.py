@@ -103,7 +103,9 @@ class BatchRequest(BaseModel):
 
 @app.get("/", response_class=HTMLResponse)
 def index():
-    html_path = os.path.join("static", "index.html")
+    import sys
+    base_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    html_path = os.path.join(base_dir, "static", "index.html")
     with open(html_path, "r", encoding="utf-8") as f:
         return f.read()
 

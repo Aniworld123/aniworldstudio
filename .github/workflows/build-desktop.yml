@@ -63,7 +63,7 @@ jobs:
       - name: Zip macOS App
         run: |
           cd release_assets/macOS
-          zip -r ../VN_Voice_Studio-macOS.zip VN_Voice_Studio.app
+          zip -r ../VN_Voice_Studio-macOS.zip .
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:

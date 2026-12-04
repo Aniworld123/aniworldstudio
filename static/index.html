@@ -188,7 +188,8 @@
 
     <div class="nav-group">6. PROJECT MANAGER</div>
     <button class="nav-btn" onclick="showTab('projects', this)">Dự án &amp; Phiên bản</button>
-    <button class="nav-btn" onclick="showTab('apis', this)">Settings &amp; API</button>
+    <!-- Settings & API đã ẩn: Fosta được cấu hình sẵn qua biến môi trường (FOSTA_API_KEY / FOSTA_BASE_URL / FOSTA_MODEL) -->
+    <button class="nav-btn" onclick="showTab('apis', this)" style="display:none">Settings &amp; API</button>
   </aside>
 
   <main class="main">
@@ -487,8 +488,20 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
         <label>Google Gemini API Key</label><input type="password" id="key_google" placeholder="AIza..." />
         <label>Anthropic Claude API Key</label><input type="password" id="key_claude" placeholder="sk-ant-..." />
         <label>OpenAI GPT API Key</label><input type="password" id="key_gpt" placeholder="sk-..." />
-        <label>Fosta API Key</label><input type="password" id="key_fosta" placeholder="fosta-..." />
-        <label>Fosta API URL (nếu dùng endpoint riêng)</label><input type="text" id="url_fosta" placeholder="https://api.fosta.ai/v1/chat/completions" />
+        <label>Fosta API Key</label><input type="password" id="key_fosta" placeholder="sk-..." />
+        <label>Fosta Base URL</label><input type="text" id="url_fosta" value="https://codex.fosta.app/v1" placeholder="https://codex.fosta.app/v1" />
+        <label>Fosta Model</label>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <select id="model_fosta" style="flex:1">
+            <option value="gpt-6.2-sol">gpt-6.2-sol</option>
+            <option value="gpt-6.2-astra">gpt-6.2-astra</option>
+            <option value="gpt-6-luna">gpt-6-luna</option>
+            <option value="claude-opus-5-5">claude-opus-5-5</option>
+            <option value="claude-sonnet-5">claude-sonnet-5</option>
+            <option value="claude-fable-5-1">claude-fable-5-1</option>
+          </select>
+          <button class="btn btn-sec" style="margin:0" onclick="loadFostaModels()">Tải danh sách model</button>
+        </div>
         <button class="btn" onclick="saveKeys()">Lưu API Keys</button>
         <button class="btn btn-sec" onclick="testAI('google')">Test Google</button>
         <button class="btn btn-sec" onclick="testAI('claude')">Test Claude</button>
@@ -551,14 +564,31 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
     async function testAI(provider) {
       const api_key = document.getElementById('key_' + provider).value;
       const api_url = (provider === 'fosta') ? document.getElementById('url_fosta').value : null;
-      api_test_status.innerText = `Đang kiểm tra kết nối ${provider}...`;
+      const model = (provider === 'fosta') ? document.getElementById('model_fosta').value : null;
+      api_test_status.innerText = `Đang kiểm tra kết nối ${provider}${model ? ' (' + model + ')' : ''}...`;
       const res = await fetch('/api/ai/test', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ provider, api_key, api_url, prompt: 'ping' })
+        body: JSON.stringify({ provider, api_key, api_url, model, prompt: 'ping' })
       });
       const data = await res.json();
-      api_test_status.innerText = res.ok ? `✅ ${provider}: Kết nối thành công!` : `❌ ${provider}: ${data.detail}`;
+      api_test_status.innerText = res.ok ? `✅ ${provider}${model ? ' (' + model + ')' : ''}: Kết nối thành công! Trả lời: ${data.reply}` : `❌ ${provider}: ${data.detail}`;
+    }
+
+    async function loadFostaModels() {
+      const sel = document.getElementById('model_fosta');
+      const current = sel.value;
+      api_test_status.innerText = 'Đang tải danh sách model Fosta...';
+      const res = await fetch('/api/ai/fosta/models', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ api_key: key_fosta.value, api_url: url_fosta.value })
+      });
+      const data = await res.json();
+      if (!res.ok) { api_test_status.innerText = `❌ fosta: ${data.detail}`; return; }
+      sel.innerHTML = data.models.map(m => `<option value="${m}">${m}</option>`).join('');
+      if (data.models.includes(current)) sel.value = current;
+      api_test_status.innerText = `✅ Fosta: ${data.models.length} model — ${data.models.join(', ')}`;
     }
 
     async function loadHistory() {
@@ -586,6 +616,8 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       ['google','claude','gpt','fosta'].forEach(p => {
         localStorage.setItem('api_key_' + p, document.getElementById('key_' + p).value);
       });
+      localStorage.setItem('fosta_url', url_fosta.value);
+      localStorage.setItem('fosta_model', model_fosta.value);
       alert('Đã lưu API Keys!');
     }
 
@@ -594,6 +626,13 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
         const v = localStorage.getItem('api_key_' + p);
         if (v) document.getElementById('key_' + p).value = v;
       });
+      const fu = localStorage.getItem('fosta_url');
+      if (fu) url_fosta.value = fu;
+      const fm = localStorage.getItem('fosta_model');
+      if (fm) {
+        if (![...model_fosta.options].some(o => o.value === fm)) model_fosta.add(new Option(fm, fm));
+        model_fosta.value = fm;
+      }
     };
 
     function toggleLangMode() {
@@ -640,10 +679,12 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
     async function runAI(mode, provId, promptId, outId) {
       const provider = document.getElementById(provId).value;
       const api_key = localStorage.getItem('api_key_' + provider) || '';
+      const api_url = provider === 'fosta' ? url_fosta.value : null;
+      const model = provider === 'fosta' ? model_fosta.value : null;
       const res = await fetch('/api/ai/generate', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ provider, api_key, prompt: document.getElementById(promptId).value, mode })
+        body: JSON.stringify({ provider, api_key, api_url, model, prompt: document.getElementById(promptId).value, mode })
       });
       const data = await res.json();
       if (!res.ok) return alert(data.detail || 'Lỗi AI API');

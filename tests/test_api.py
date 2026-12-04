@@ -41,3 +41,17 @@ def test_projects_sqlite():
 def test_tts_validation_error():
     res = client.post("/api/tts", json={"text": "   "})
     assert res.status_code == 400
+
+
+def test_tts_length_limit():
+    res = client.post("/api/tts", json={"text": "a" * 10001})
+    assert res.status_code == 400
+
+
+def test_upload_invalid_extension():
+    res = client.post(
+        "/api/audio/edit",
+        files={"audio_file": ("bad.exe", b"1234", "application/octet-stream")},
+    )
+    assert res.status_code == 400
+

@@ -85,7 +85,7 @@ def convert_audio_format(input_path: str, output_path: str, volume_db: float = 0
     if fade_out > 0:
         filters.append(f"areverse,afade=t=in:st=0:d={fade_out},areverse")
 
-    cmd = ["ffmpeg", "-y", "-i", input_path]
+    cmd = [ffmpeg_bin, "-y", "-i", input_path]
     if filters:
         cmd.extend(["-af", ",".join(filters)])
     cmd.append(output_path)
@@ -96,7 +96,8 @@ def convert_audio_format(input_path: str, output_path: str, volume_db: float = 0
 
 def mix_voice_with_bgm(voice_path: str, bgm_path: str, output_path: str, bgm_volume: float = 0.2, ducking: bool = True) -> str:
     """Audio Mixing: Trộn giọng đọc với nhạc nền (BGM), hỗ trợ Auto-Ducking & Loudness Normalization."""
-    if not has_ffmpeg():
+    ffmpeg_bin = get_ffmpeg_exe()
+    if not ffmpeg_bin:
         raise RuntimeError("Chưa cài đặt ffmpeg để trộn âm thanh.")
 
     if ducking:
@@ -125,11 +126,12 @@ def mix_voice_with_bgm(voice_path: str, bgm_path: str, output_path: str, bgm_vol
 
 def sync_audio_to_video(video_path: str, audio_path: str, output_path: str) -> str:
     """Video Sync: Ghép giọng đọc vào video MP4."""
-    if not has_ffmpeg():
+    ffmpeg_bin = get_ffmpeg_exe()
+    if not ffmpeg_bin:
         raise RuntimeError("Chưa cài đặt ffmpeg để đồng bộ Video.")
 
     cmd = [
-        "ffmpeg", "-y",
+        ffmpeg_bin, "-y",
         "-i", video_path,
         "-i", audio_path,
         "-c:v", "copy",

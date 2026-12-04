@@ -330,9 +330,11 @@
         <label>Yêu cầu kịch bản</label>
         <textarea id="sw_prompt" rows="4" placeholder="Ví dụ: Viết kịch bản review cà phê Sài Gòn dài 100 chữ, có xen kẽ tiếng Anh..."></textarea>
         <button class="btn" onclick="runAI('script_writer', 'sw_provider', 'sw_prompt', 'sw_result')">Tạo kịch bản</button>
+        <button class="btn" id="sw_tts_btn" onclick="generateVoiceFromScript()">Tạo Voice ngay</button>
         <button class="btn btn-sec" onclick="applyScriptToTTS()">Đưa vào Voice Generator</button>
         <label>Kết quả</label>
         <textarea id="sw_result" rows="6"></textarea>
+        <audio id="sw_player" controls style="display:none;"></audio>
       </div>
     </section>
 
@@ -502,6 +504,29 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
   </main>
 
   <script>
+    async function generateVoiceFromScript() {
+      const text = sw_result.value.trim();
+      if (!text) return alert('Chưa có nội dung kịch bản!');
+      const btn = document.getElementById('sw_tts_btn');
+      btn.disabled = true;
+      btn.innerText = '⏳ Đang tạo Voice...';
+      try {
+        const res = await fetch('/api/tts', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ text, voice_id: tts_voice.value, style: tts_style.value })
+        });
+        if (!res.ok) return alert(await res.text());
+        sw_player.src = URL.createObjectURL(await res.blob());
+        sw_player.style.display = 'block';
+        sw_player.play();
+        loadHistory();
+      } finally {
+        btn.disabled = false;
+        btn.innerText = 'Tạo Voice ngay';
+      }
+    }
+
     function applyScriptToTTS() {
       if (sw_result.value.trim()) {
         tts_text.value = sw_result.value;

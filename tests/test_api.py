@@ -55,3 +55,16 @@ def test_upload_invalid_extension():
     )
     assert res.status_code == 400
 
+
+def test_render_queue_job_not_found():
+    res = client.get("/api/jobs/nonexistent_id")
+    assert res.status_code == 200
+    assert "error" in res.json()
+
+
+def test_history_endpoint():
+    res = client.get("/api/history")
+    assert res.status_code == 200
+    assert isinstance(res.json(), list)
+
+

@@ -177,6 +177,49 @@ async def create_tts(req: TTSRequest):
     return FileResponse(final_path, media_type=media_type, filename=f"voice_output.{req.export_format}")
 
 
+@app.post("/api/production/auto")
+async def auto_produce(req: AIRequest):
+    """V3.0 AI Production: Tự động tạo kịch bản + Voiceover + Phụ đề SRT trong 1 bước."""
+    script = offline_ai.generate_script(req.prompt)
+    if req.provider != "offline":
+        try:
+            script = await ai_client.generate(
+                provider=req.provider,
+                prompt=req.prompt,
+                system_prompt="Viết kịch bản lời bình ngắn gọn, tự nhiên, có *từ nhấn*.",
+                api_key=req.api_key,
+            )
+        except Exception:
+            pass
+
+    out_mp3 = os.path.join(OUTPUT_DIR, f"prod_{uuid.uuid4().hex[:8]}.mp3")
+    synth = VietVoiceSynthesizer(voice_id="bac_nu", style=ProsodyStyle.PODCAST)
+    await synth.synthesize_async(pron_dict.apply(script), out_mp3)
+
+    # Tạo phụ đề SRT theo độ dài từ thực tế (~2.5 từ/giây)
+    lines = [l.strip() for l in script.splitlines() if l.strip() and not l.startswith("[")]
+    srt_lines = []
+    cur_t = 0.0
+    for idx, line in enumerate(lines, 1):
+        dur = max(1.5, len(line.split()) / 2.5)
+        s_h, s_m, s_s = int(cur_t // 3600), int((cur_t % 3600) // 60), cur_t % 60
+        e_t = cur_t + dur
+        e_h, e_m, e_s = int(e_t // 3600), int((e_t % 3600) // 60), e_t % 60
+        srt_lines.append(
+            f"{idx}\n{s_h:02d}:{s_m:02d}:{s_s:06.3f}".replace(".", ",")
+            + " --> "
+            + f"{e_h:02d}:{e_m:02d}:{e_s:06.3f}".replace(".", ",")
+            + f"\n{line}\n"
+        )
+        cur_t = e_t
+
+    return {
+        "script": script,
+        "audio_file": os.path.basename(out_mp3),
+        "srt": "\n".join(srt_lines),
+    }
+
+
 @app.post("/api/ai/test")
 async def test_ai_connection(req: AIRequest):
     try:

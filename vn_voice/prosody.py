@@ -84,13 +84,12 @@ def split_bilingual_segments(text: str) -> List[Tuple[str, str]]:
 
 def normalize_emphasis_text(text: str) -> str:
     """
-    Chuyển đổi ký hiệu nhấn nhá (*từ* hoặc **từ**) thành khoảng nghỉ nhẹ tự nhiên
-    để giọng đọc có nhịp nhấn rõ ràng hơn.
+    Chuyển đổi ký hiệu nhấn nhá (*từ* hoặc **từ**) và thẻ ngắt nghỉ ([pause:500ms], [nghỉ:1s])
+    thành khoảng nghỉ tự nhiên để giọng đọc có nhịp nhấn rõ ràng hơn.
     """
-    # Thêm dấu phẩy nhẹ trước từ cần nhấn mạnh nếu chưa có
+    text = re.sub(r"\[(?:pause|nghỉ)\s*:\s*[^\]]+\]", " ... ", text, flags=re.IGNORECASE)
     text = re.sub(r"\*\*(.+?)\*\*", r"... \1 ...", text)
     text = re.sub(r"\*(.+?)\*", r", \1,", text)
-    # Làm mượt dấu câu
     text = re.sub(r"\s+([,.!?])", r"\1", text)
     return text.strip()
 

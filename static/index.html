@@ -314,6 +314,7 @@
         <label>Yêu cầu kịch bản</label>
         <textarea id="sw_prompt" rows="4" placeholder="Ví dụ: Viết kịch bản review cà phê Sài Gòn dài 100 chữ, có xen kẽ tiếng Anh..."></textarea>
         <button class="btn" onclick="runAI('script_writer', 'sw_provider', 'sw_prompt', 'sw_result')">Tạo kịch bản</button>
+        <button class="btn btn-sec" onclick="applyScriptToTTS()">Đưa vào Voice Generator</button>
         <label>Kết quả</label>
         <textarea id="sw_result" rows="6"></textarea>
       </div>
@@ -474,6 +475,13 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
   </main>
 
   <script>
+    function applyScriptToTTS() {
+      if (sw_result.value.trim()) {
+        tts_text.value = sw_result.value;
+      }
+      showTab('tts', document.querySelectorAll('.nav-btn')[1]);
+    }
+
     function generateSRT() {
       const lines = sub_text.value.split('\n').filter(Boolean);
       let srt = '';

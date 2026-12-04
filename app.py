@@ -35,6 +35,7 @@ ALLOWED_VIDEO_EXTS = {".mp4", ".mov", ".mkv"}
 pron_dict = PronunciationDictionary()
 project_mgr = ProjectManager()
 ai_client = AIProviderClient()
+offline_ai = OfflineVoiceAI()
 render_queue = RenderQueue()
 clone_engine = VoiceCloningEngine()
 
@@ -163,6 +164,8 @@ async def ai_generate(req: AIRequest):
         "dialogue": "Bạn là đạo diễn hội thoại. Hãy viết đoạn hội thoại 2-3 nhân vật tự nhiên, sinh động bằng tiếng Việt hoặc song ngữ Anh-Việt.",
     }
     sys_prompt = system_prompts.get(req.mode, system_prompts["script_writer"])
+    if req.provider == "offline":
+        return {"result": offline_ai.process(req.mode, req.prompt)}
     try:
         result = await ai_client.generate(
             provider=req.provider,
@@ -171,8 +174,9 @@ async def ai_generate(req: AIRequest):
             api_key=req.api_key,
         )
         return {"result": result}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        # Tự động chuyển sang Offline AI nếu mất mạng hoặc chưa có API Key
+        return {"result": offline_ai.process(req.mode, req.prompt)}
 
 
 @app.get("/api/dictionary")

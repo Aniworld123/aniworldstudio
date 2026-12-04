@@ -6,27 +6,56 @@
   <title>VN Regional Voice Studio Pro — Hi-Tech Edition</title>
   <style>
     :root {
-      --bg: #050814;
-      --panel: rgba(13, 20, 38, 0.92);
-      --card: rgba(20, 30, 56, 0.78);
-      --accent: #00f0ff;
-      --accent2: #0ea5e9;
-      --purple: #8b5cf6;
-      --text: #e2e8f0;
+      --bg: #070913;
+      --panel: rgba(12, 16, 30, 0.78);
+      --card: rgba(18, 24, 44, 0.65);
+      --accent: #2dd4bf;
+      --accent2: #6366f1;
+      --purple: #a855f7;
+      --text: #f8fafc;
       --muted: #94a3b8;
-      --border: rgba(0, 240, 255, 0.18);
+      --border: rgba(255, 255, 255, 0.09);
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       font-family: 'Inter', system-ui, -apple-system, sans-serif;
-      background: radial-gradient(circle at 15% 20%, rgba(14, 165, 233, 0.12), transparent 40%),
-                  radial-gradient(circle at 85% 80%, rgba(139, 92, 246, 0.12), transparent 40%),
-                  var(--bg);
+      background-color: var(--bg);
       color: var(--text);
       display: flex;
       height: 100vh;
       overflow: hidden;
+      position: relative;
+    }
+    /* Animated Aurora Background */
+    body::before, body::after {
+      content: "";
+      position: fixed;
+      width: 65vw;
+      height: 65vw;
+      border-radius: 50%;
+      filter: blur(110px);
+      opacity: 0.22;
+      z-index: -1;
+      pointer-events: none;
+      animation: auroraFloat 18s ease-in-out infinite alternate;
+    }
+    body::before {
+      top: -20%;
+      left: -10%;
+      background: radial-gradient(circle, #6366f1, #2dd4bf 60%, transparent);
+    }
+    body::after {
+      bottom: -25%;
+      right: -10%;
+      background: radial-gradient(circle, #a855f7, #0ea5e9 60%, transparent);
+      animation-delay: -9s;
+      animation-duration: 22s;
+    }
+    @keyframes auroraFloat {
+      0% { transform: translate(0, 0) scale(1); }
+      50% { transform: translate(6%, 8%) scale(1.08); }
+      100% { transform: translate(-5%, -4%) scale(0.95); }
     }
     .sidebar {
       width: 270px;

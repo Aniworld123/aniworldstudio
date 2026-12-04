@@ -120,32 +120,49 @@
 </head>
 <body>
   <aside class="sidebar">
-    <div class="brand">VN VOICE STUDIO PRO</div>
+    <div class="brand">VN VOICE STUDIO</div>
+    <div style="font-size:0.75rem;color:var(--muted);margin-bottom:0.5rem;">Professional Edition</div>
     <div class="status-pill"><span class="dot"></span> Neural Engine Ready</div>
 
-    <div class="nav-group">Voice Studio cơ bản</div>
-    <button class="nav-btn active" onclick="showTab('tts', this)">1. Text-to-Speech</button>
-    <button class="nav-btn" onclick="showTab('library', this)">2. Thư viện giọng đọc</button>
-    <button class="nav-btn" onclick="showTab('script', this)">3. Script Writer (AI)</button>
-    <button class="nav-btn" onclick="showTab('dict', this)">4. Pronunciation Dictionary</button>
-    <button class="nav-btn" onclick="showTab('editor', this)">5. Audio Editor &amp; Xuất file</button>
+    <div class="nav-group">WORKSPACE</div>
+    <button class="nav-btn active" onclick="showTab('overview', this)">Tổng quan</button>
+    <button class="nav-btn" onclick="showTab('projects', this)">Dự án của tôi</button>
 
-    <div class="nav-group">AI Voice Production</div>
-    <button class="nav-btn" onclick="showTab('director', this)">1. AI Voice Director</button>
-    <button class="nav-btn" onclick="showTab('dialogue', this)">2. Multi-Voice Dialogue</button>
-    <button class="nav-btn" onclick="showTab('cloning', this)">3. Voice Cloning</button>
-    <button class="nav-btn" onclick="showTab('mixing', this)">4. Audio Mixing</button>
-    <button class="nav-btn" onclick="showTab('videosync', this)">5. Video Sync</button>
-    <button class="nav-btn" onclick="showTab('batch', this)">6. Batch Generation</button>
-    <button class="nav-btn" onclick="showTab('projects', this)">7. Dự án &amp; Phiên bản</button>
+    <div class="nav-group">CREATE</div>
+    <button class="nav-btn" onclick="showTab('tts', this)"><strong>Voice Generator</strong></button>
+    <button class="nav-btn" onclick="showTab('script', this)">AI Script Studio</button>
+    <button class="nav-btn" onclick="showTab('dialogue', this)">Multi-Voice Dialogue</button>
+    <button class="nav-btn" onclick="showTab('videosync', this)">Video Dubbing</button>
 
-    <div class="nav-group">Hệ thống</div>
-    <button class="nav-btn" onclick="showTab('apis', this)">Kết nối API (Google/Claude/GPT/Fosta)</button>
+    <div class="nav-group">EDIT &amp; PRODUCE</div>
+    <button class="nav-btn" onclick="showTab('editor', this)">Audio Editor</button>
+    <button class="nav-btn" onclick="showTab('mixing', this)">Audio Mixing &amp; Mastering</button>
+    <button class="nav-btn" onclick="showTab('subtitle', this)">Subtitle Studio</button>
+
+    <div class="nav-group">VOICE MANAGEMENT</div>
+    <button class="nav-btn" onclick="showTab('library', this)">Voice Library</button>
+    <button class="nav-btn" onclick="showTab('cloning', this)">Voice Cloning</button>
+    <button class="nav-btn" onclick="showTab('dict', this)">Pronunciation Dictionary</button>
+    <button class="nav-btn" onclick="showTab('apis', this)">Settings &amp; API</button>
   </aside>
 
   <main class="main">
+    <!-- OVERVIEW -->
+    <section id="overview" class="tab active">
+      <h2>Tổng quan — VN Voice Studio Pro</h2>
+      <div class="grid3">
+        <div class="card"><strong>Giọng vùng miền</strong><p style="color:var(--muted)">Bắc - Trung - Nam &amp; Song ngữ Anh - Việt</p></div>
+        <div class="card"><strong>6 Preset chuyên nghiệp</strong><p style="color:var(--muted)">Corporate, Commercial, Event, Documentary, News, Podcast</p></div>
+        <div class="card"><strong>AI Voice Production</strong><p style="color:var(--muted)">Google Gemini, Claude, GPT, Fosta</p></div>
+      </div>
+      <div class="card">
+        <p>Chọn <strong>Voice Generator</strong> để tạo giọng đọc ngay, hoặc mở <strong>AI Script Studio</strong> để viết kịch bản tự động.</p>
+        <button class="btn" onclick="showTab('tts', document.querySelectorAll('.nav-btn')[2])">Mở Voice Generator</button>
+      </div>
+    </section>
+
     <!-- 1. TTS -->
-    <section id="tts" class="tab active">
+    <section id="tts" class="tab">
       <h2>Text-to-Speech (Bắc - Trung - Nam &amp; Anh - Việt)</h2>
       <div class="card">
         <label>Nội dung văn bản (dùng *từ* để nhấn, [en]...[/en] cho tiếng Anh)</label>
@@ -383,6 +400,17 @@ Hôm nay chúng tôi có chương trình khuyến mãi đặc biệt.</textarea>
       <div class="card" id="proj_list"></div>
     </section>
 
+    <!-- SUBTITLE STUDIO -->
+    <section id="subtitle" class="tab">
+      <h2>Subtitle Studio (Tạo phụ đề SRT)</h2>
+      <div class="card">
+        <label>Nhập kịch bản (mỗi dòng 1 câu phụ đề)</label>
+        <textarea id="sub_text" rows="5">Xin chào các bạn.
+Chào mừng đến với VN Voice Studio Pro.</textarea>
+        <button class="btn" onclick="generateSRT()">Xuất file .SRT</button>
+      </div>
+    </section>
+
     <!-- APIs -->
     <section id="apis" class="tab">
       <h2>Kết nối API (Google, Claude, GPT, Fosta)</h2>
@@ -397,6 +425,20 @@ Hôm nay chúng tôi có chương trình khuyến mãi đặc biệt.</textarea>
   </main>
 
   <script>
+    function generateSRT() {
+      const lines = sub_text.value.split('\n').filter(Boolean);
+      let srt = '';
+      lines.forEach((line, i) => {
+        const start = `00:00:${String(i * 3).padStart(2, '0')},000`;
+        const end = `00:00:${String((i + 1) * 3).padStart(2, '0')},000`;
+        srt += `${i + 1}\n${start} --> ${end}\n${line.trim()}\n\n`;
+      });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([srt], { type: 'text/plain' }));
+      a.download = 'subtitles.srt';
+      a.click();
+    }
+
     function showTab(id, btn) {
       document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
       document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));

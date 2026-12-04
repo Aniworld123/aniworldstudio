@@ -22,9 +22,9 @@ A cross-platform **Windows & macOS** desktop and web studio for natural, express
 - **Pronunciation Dictionary**: Custom word/acronym pronunciation mapping.
 
 ### AI Voice Production
-- **Multi-Provider AI Integration**: Connect **Google Gemini**, **Anthropic Claude**, **OpenAI GPT**, and **Fosta AI** for **Script Writer** and **AI Voice Director**.
+- **Fosta AI**: **Script Writer** and **AI Voice Director** run on [Fosta](https://codex.fosta.app) (OpenAI-compatible API). The model list (GPT / Claude models) is fetched live from Fosta and selectable in the UI; an **Offline AI** option works without network.
 - **Multi-Voice Dialogue**: Combine multiple regional/English speakers with FFmpeg concatenation.
-- **Voice Cloning**: Upload voice samples (local storage + ElevenLabs API support).
+- **Voice Cloning**: Upload and store voice samples locally.
 - **Audio Mixing & Video Sync**: Mix voiceover with background music (BGM) and sync audio onto MP4 videos.
 - **Background Render Queue & SQLite Projects**: Track batch rendering jobs and manage project versions in SQLite.
 
@@ -46,3 +46,32 @@ python desktop.py
 python app.py
 ```
 Open `http://localhost:8000` in your browser.
+
+## Fosta AI Configuration
+
+The API key is read only on the server, from environment variables. It is never sent from or stored in the browser.
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `FOSTA_API_KEY` | yes | – | Fosta API key |
+| `FOSTA_BASE_URL` | no | `https://codex.fosta.app/v1` | Fosta base URL |
+| `FOSTA_MODEL` | no | `gpt-6.2-sol` | Default model when none is selected |
+| `APP_PASSWORD` | no | – | If set, the whole app requires HTTP Basic login (user `APP_USER`, default `admin`) |
+
+Windows (PowerShell):
+```powershell
+$env:FOSTA_API_KEY = "sk-..."
+python -m uvicorn app:app --port 8000
+```
+
+AI endpoints:
+- `GET /api/ai/models` – models available on Fosta (cached 5 minutes, `?refresh=true` to reload)
+- `POST /api/ai/generate` – `{ "model": "<fosta model | offline>", "prompt": "...", "mode": "script_writer | voice_director | dialogue" }`. If Fosta fails, it falls back to Offline AI and returns `fallback: true` with the error.
+- `POST /api/ai/test` – quick connectivity check
+- `GET /api/ai/status` – whether Fosta is configured (never returns the key)
+
+## Tests
+```bash
+pip install pytest
+python -m pytest -q
+```

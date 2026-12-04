@@ -23,6 +23,32 @@ from vn_voice.render_queue import RenderQueue
 from vn_voice.voice_cloning import VoiceCloningEngine
 
 app = FastAPI(title="VN Regional Voice Studio Pro", version="2.2.0")
+
+# Bảo vệ bằng mật khẩu (HTTP Basic Auth) — chỉ bật khi đặt biến môi trường APP_PASSWORD.
+# Dùng khi public app ra Internet (vd: qua Cloudflare Tunnel).
+_APP_USER = os.getenv("APP_USER", "admin")
+_APP_PASSWORD = os.getenv("APP_PASSWORD", "")
+
+if _APP_PASSWORD:
+    import base64
+    import secrets
+    from starlette.requests import Request
+    from starlette.responses import Response
+
+    @app.middleware("http")
+    async def _basic_auth(request: Request, call_next):
+        auth = request.headers.get("authorization", "")
+        if auth.lower().startswith("basic "):
+            try:
+                user, _, pwd = base64.b64decode(auth[6:]).decode("utf-8").partition(":")
+                if secrets.compare_digest(user, _APP_USER) and secrets.compare_digest(pwd, _APP_PASSWORD):
+                    return await call_next(request)
+            except Exception:
+                pass
+        return Response(
+            "Yêu cầu đăng nhập", status_code=401,
+            headers={"WWW-Authenticate": 'Basic realm="VN Voice Studio", charset="UTF-8"'},
+        )
 STUDIO_DATA_DIR = os.getenv("STUDIO_DATA_DIR", os.path.join(os.path.expanduser("~"), "VN_Voice_Studio_Data"))
 OUTPUT_DIR = os.path.join(STUDIO_DATA_DIR, "generated_audio")
 UPLOAD_DIR = os.path.join(STUDIO_DATA_DIR, "uploads")
@@ -76,10 +102,9 @@ class TTSRequest(BaseModel):
 
 
 class AIRequest(BaseModel):
-    provider: str  # google | claude | gpt | fosta
-    api_key: Optional[str] = None
-    api_url: Optional[str] = None
-    model: Optional[str] = None  # dùng cho Fosta (vd: gpt-6.2-sol, claude-sonnet-5)
+    # Model Fosta (lấy từ GET /api/ai/models), hoặc "offline" để dùng Offline AI nội bộ.
+    # Key và base URL chỉ đọc từ cấu hình server (FOSTA_API_KEY / FOSTA_BASE_URL), không nhận từ client.
+    model: Optional[str] = None
     prompt: str
     mode: str = "script_writer"  # script_writer | voice_director | dialogue
 
@@ -183,14 +208,11 @@ async def create_tts(req: TTSRequest):
 async def auto_produce(req: AIRequest):
     """V3.0 AI Production: Tự động tạo kịch bản + Voiceover + Phụ đề SRT trong 1 bước."""
     script = offline_ai.generate_script(req.prompt)
-    if req.provider != "offline":
+    if req.model != "offline":
         try:
             script = await ai_client.generate(
-                provider=req.provider,
                 prompt=req.prompt,
                 system_prompt="Viết kịch bản lời bình ngắn gọn, tự nhiên, có *từ nhấn*.",
-                api_key=req.api_key,
-                api_url=req.api_url,
                 model=req.model,
             )
         except Exception:
@@ -224,33 +246,33 @@ async def auto_produce(req: AIRequest):
     }
 
 
+def _err(e: Exception) -> str:
+    return f"{type(e).__name__}: {str(e) or 'không có chi tiết'}"
+
+
 @app.post("/api/ai/test")
 async def test_ai_connection(req: AIRequest):
+    model = req.model or ai_client.default_model()
     try:
         res = await ai_client.generate(
-            provider=req.provider,
             prompt="Reply with OK",
             system_prompt="You are a connection tester. Reply only with OK.",
-            api_key=req.api_key,
-            api_url=req.api_url,
-            model=req.model,
+            model=model,
         )
-        return {"status": "ok", "provider": req.provider, "model": req.model, "reply": res[:60]}
+        return {"status": "ok", "model": model, "reply": res[:60]}
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Kết nối thất bại: {type(e).__name__}: {str(e) or 'không có chi tiết'}")
+        raise HTTPException(status_code=400, detail=f"Kết nối Fosta thất bại: {_err(e)}")
 
 
-class FostaModelsRequest(BaseModel):
-    api_key: Optional[str] = None
-    api_url: Optional[str] = None
-
-
-@app.post("/api/ai/fosta/models")
-async def fosta_models(req: FostaModelsRequest):
+@app.get("/api/ai/models")
+async def ai_models(refresh: bool = False):
+    """Danh sách model lấy trực tiếp từ Fosta để người dùng chọn."""
     try:
-        return {"models": await ai_client.list_fosta_models(api_key=req.api_key, api_url=req.api_url)}
+        models = await ai_client.list_models(refresh=refresh)
+        default = ai_client.default_model()
+        return {"models": models, "default": default if default in models else (models[0] if models else default)}
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Không lấy được danh sách model Fosta: {str(e)}")
+        raise HTTPException(status_code=502, detail=f"Không lấy được danh sách model Fosta: {_err(e)}")
 
 
 @app.get("/api/history")
@@ -291,21 +313,20 @@ async def ai_generate(req: AIRequest):
         "dialogue": "Bạn là đạo diễn hội thoại. Hãy viết đoạn hội thoại 2-3 nhân vật tự nhiên, sinh động bằng tiếng Việt hoặc song ngữ Anh-Việt.",
     }
     sys_prompt = system_prompts.get(req.mode, system_prompts["script_writer"])
-    if req.provider == "offline":
-        return {"result": offline_ai.process(req.mode, req.prompt)}
+    if req.model == "offline":
+        return {"result": offline_ai.process(req.mode, req.prompt), "model": "offline"}
+    model = req.model or ai_client.default_model()
     try:
-        result = await ai_client.generate(
-            provider=req.provider,
-            prompt=req.prompt,
-            system_prompt=sys_prompt,
-            api_key=req.api_key,
-            api_url=req.api_url,
-            model=req.model,
-        )
-        return {"result": result}
-    except Exception:
-        # Tự động chuyển sang Offline AI nếu mất mạng hoặc chưa có API Key
-        return {"result": offline_ai.process(req.mode, req.prompt)}
+        result = await ai_client.generate(prompt=req.prompt, system_prompt=sys_prompt, model=model)
+        return {"result": result, "model": model}
+    except Exception as e:
+        # Mất mạng / Fosta lỗi: chuyển sang Offline AI nhưng báo rõ cho người dùng
+        return {
+            "result": offline_ai.process(req.mode, req.prompt),
+            "model": "offline",
+            "fallback": True,
+            "error": f"Fosta ({model}) lỗi, đã dùng Offline AI: {_err(e)}",
+        }
 
 
 @app.get("/api/dictionary")
@@ -335,21 +356,10 @@ def save_project(req: ProjectSaveRequest):
     return project_mgr.save_version(req.project_id, req.name, req.payload)
 
 
-@app.post("/api/settings/keys")
-def update_api_keys(keys: Dict[str, str]):
-    """Lưu API key vào biến môi trường của tiến trình server (không trả raw key ra ngoài)."""
-    mapping = {
-        "google": "GOOGLE_API_KEY",
-        "claude": "ANTHROPIC_API_KEY",
-        "gpt": "OPENAI_API_KEY",
-        "fosta": "FOSTA_API_KEY",
-        "elevenlabs": "ELEVENLABS_API_KEY",
-    }
-    for k, env_name in mapping.items():
-        if k in keys and keys[k].strip():
-            os.environ[env_name] = keys[k].strip()
-            ai_client.keys[k] = keys[k].strip()
-    return {"status": "updated", "configured": [k for k, env in mapping.items() if os.getenv(env)]}
+@app.get("/api/ai/status")
+def ai_status():
+    """Cho biết Fosta đã được cấu hình chưa (không trả key ra ngoài)."""
+    return {"fosta_configured": bool(os.getenv("FOSTA_API_KEY") or ai_client.api_key), "default_model": ai_client.default_model()}
 
 
 @app.get("/api/jobs/{job_id}")
@@ -418,14 +428,13 @@ async def audio_edit(
 @app.post("/api/voice-clone")
 async def upload_voice_clone(
     name: str = Form(...),
-    engine: str = Form("local"),
     sample_file: UploadFile = File(...),
 ):
     import shutil
     in_path = await _save_validated_upload(sample_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, f"clone_{name}")
     dest_path = os.path.join(clone_engine.clone_dir, os.path.basename(in_path))
     shutil.move(in_path, dest_path)
-    return await clone_engine.create_clone(name=name, sample_path=dest_path, engine=engine)
+    return await clone_engine.create_clone(name=name, sample_path=dest_path)
 
 
 @app.get("/api/voice-clone")

@@ -113,7 +113,7 @@ def mix_voice_with_bgm(voice_path: str, bgm_path: str, output_path: str, bgm_vol
         )
 
     cmd = [
-        "ffmpeg", "-y",
+        ffmpeg_bin, "-y",
         "-i", voice_path,
         "-i", bgm_path,
         "-filter_complex", filter_complex,

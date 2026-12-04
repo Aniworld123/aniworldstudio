@@ -357,8 +357,11 @@ async def upload_voice_clone(
     engine: str = Form("local"),
     sample_file: UploadFile = File(...),
 ):
+    import shutil
     in_path = await _save_validated_upload(sample_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, f"clone_{name}")
-    return await clone_engine.create_clone(name=name, sample_path=in_path, engine=engine)
+    dest_path = os.path.join(clone_engine.clone_dir, os.path.basename(in_path))
+    shutil.move(in_path, dest_path)
+    return await clone_engine.create_clone(name=name, sample_path=dest_path, engine=engine)
 
 
 @app.get("/api/voice-clone")

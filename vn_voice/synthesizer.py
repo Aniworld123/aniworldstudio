@@ -1,0 +1,90 @@
+import asyncio
+import os
+import re
+from typing import Optional
+
+import edge_tts
+
+from .prosody import ProsodyStyle, STYLE_PRESETS, build_ssml_segments
+from .voices import get_voice_profile
+
+
+def _adjust_percent(base: str, offset: int) -> str:
+    val = int(re.sub(r"[^-\d]", "", base) or "0") + offset
+    return f"{val:+d}%"
+
+
+def _adjust_hz(base: str, offset: int) -> str:
+    val = int(re.sub(r"[^-\d]", "", base) or "0") + offset
+    return f"{val:+d}Hz"
+
+
+class VietVoiceSynthesizer:
+    """
+    Bộ tổng hợp giọng nói tiếng Việt theo vùng miền & song ngữ Anh-Việt.
+    Hỗ trợ nhấn nhá tự nhiên, chuyển đổi ngôn ngữ mượt mà.
+    """
+
+    def __init__(
+        self,
+        voice_id: str = "bac_nu",
+        en_voice_id: str = "en_us_nu",
+        style: ProsodyStyle = ProsodyStyle.NATURAL,
+    ):
+        self.vi_profile = get_voice_profile(voice_id)
+        self.en_profile = get_voice_profile(en_voice_id)
+        self.style = style
+
+    async def synthesize_async(
+        self,
+        text: str,
+        output_path: str,
+        rate_offset: int = 0,
+        pitch_offset: int = 0,
+    ) -> str:
+        """Tổng hợp giọng nói bất đồng bộ và lưu ra file audio (.mp3)."""
+        os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+        segments = build_ssml_segments(text, self.style)
+        preset = STYLE_PRESETS.get(self.style, STYLE_PRESETS[ProsodyStyle.NATURAL])
+
+        total_rate_offset = preset["rate_offset"] + rate_offset
+        total_pitch_offset = preset["pitch_offset"] + pitch_offset
+
+        audio_chunks = bytearray()
+
+        for lang, seg_text in segments:
+            profile = self.vi_profile if lang == "vi" else self.en_profile
+            rate = _adjust_percent(profile.default_rate, total_rate_offset)
+            pitch = _adjust_hz(profile.default_pitch, total_pitch_offset)
+
+            communicate = edge_tts.Communicate(
+                text=seg_text,
+                voice=profile.edge_voice,
+                rate=rate,
+                pitch=pitch,
+            )
+            async for chunk in communicate.stream():
+                if chunk["type"] == "audio":
+                    audio_chunks.extend(chunk["data"])
+
+        with open(output_path, "wb") as f:
+            f.write(audio_chunks)
+
+        return output_path
+
+    def synthesize(
+        self,
+        text: str,
+        output_path: str,
+        rate_offset: int = 0,
+        pitch_offset: int = 0,
+    ) -> str:
+        """Phiên bản đồng bộ tiện lợi cho script thông thường."""
+        return asyncio.run(
+            self.synthesize_async(
+                text=text,
+                output_path=output_path,
+                rate_offset=rate_offset,
+                pitch_offset=pitch_offset,
+            )
+        )

@@ -8,19 +8,50 @@ from pydantic import BaseModel
 
 from vn_voice import ProsodyStyle, VOICE_PROFILES, VietVoiceSynthesizer
 from vn_voice.ai_providers import AIProviderClient
-from vn_voice.audio_tools import convert_audio_format, has_ffmpeg, mix_voice_with_bgm, sync_audio_to_video
+from vn_voice.audio_tools import (
+    cleanup_old_files,
+    concat_audio_ffmpeg,
+    convert_audio_format,
+    has_ffmpeg,
+    mix_voice_with_bgm,
+    sync_audio_to_video,
+)
 from vn_voice.dictionary import PronunciationDictionary
 from vn_voice.projects import ProjectManager
+from vn_voice.render_queue import RenderQueue
+from vn_voice.voice_cloning import VoiceCloningEngine
 
-app = FastAPI(title="VN Regional Voice Studio Pro", version="2.0.0")
+app = FastAPI(title="VN Regional Voice Studio Pro", version="2.1.0")
 OUTPUT_DIR = "generated_audio"
 UPLOAD_DIR = "studio_uploads"
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
+MAX_AUDIO_BYTES = 50 * 1024 * 1024   # 50 MB
+MAX_VIDEO_BYTES = 200 * 1024 * 1024  # 200 MB
+ALLOWED_AUDIO_EXTS = {".mp3", ".wav", ".ogg", ".m4a", ".flac"}
+ALLOWED_VIDEO_EXTS = {".mp4", ".mov", ".mkv"}
+
 pron_dict = PronunciationDictionary()
 project_mgr = ProjectManager()
 ai_client = AIProviderClient()
+render_queue = RenderQueue()
+clone_engine = VoiceCloningEngine()
+
+
+async def _save_validated_upload(file: UploadFile, allowed_exts: set, max_bytes: int, prefix: str) -> str:
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    if ext not in allowed_exts:
+        raise HTTPException(status_code=400, detail=f"Định dạng không hỗ trợ: {ext}")
+    data = await file.read()
+    if len(data) > max_bytes:
+        raise HTTPException(status_code=413, detail=f"File vượt quá giới hạn {max_bytes // (1024*1024)}MB.")
+    cleanup_old_files(UPLOAD_DIR, max_age_seconds=3600)
+    cleanup_old_files(OUTPUT_DIR, max_age_seconds=3600)
+    path = os.path.join(UPLOAD_DIR, f"{prefix}_{uuid.uuid4().hex}{ext}")
+    with open(path, "wb") as f:
+        f.write(data)
+    return path
 
 
 class TTSRequest(BaseModel):
@@ -169,11 +200,33 @@ def save_project(req: ProjectSaveRequest):
     return project_mgr.save_version(req.project_id, req.name, req.payload)
 
 
+@app.post("/api/settings/keys")
+def update_api_keys(keys: Dict[str, str]):
+    """Lưu API key vào biến môi trường của tiến trình server (không trả raw key ra ngoài)."""
+    mapping = {
+        "google": "GOOGLE_API_KEY",
+        "claude": "ANTHROPIC_API_KEY",
+        "gpt": "OPENAI_API_KEY",
+        "fosta": "FOSTA_API_KEY",
+        "elevenlabs": "ELEVENLABS_API_KEY",
+    }
+    for k, env_name in mapping.items():
+        if k in keys and keys[k].strip():
+            os.environ[env_name] = keys[k].strip()
+            ai_client.keys[k] = keys[k].strip()
+    return {"status": "updated", "configured": [k for k, env in mapping.items() if os.getenv(env)]}
+
+
+@app.get("/api/jobs/{job_id}")
+def get_job_status(job_id: str):
+    return render_queue.get_job(job_id)
+
+
 @app.post("/api/dialogue")
 async def create_dialogue(req: DialogueRequest):
     if not req.lines:
         raise HTTPException(status_code=400, detail="Danh sách thoại trống.")
-    combined = bytearray()
+    temp_parts = []
     for line in req.lines:
         tmp_path = os.path.join(OUTPUT_DIR, f"{uuid.uuid4().hex}.mp3")
         synth = VietVoiceSynthesizer(
@@ -182,27 +235,32 @@ async def create_dialogue(req: DialogueRequest):
             style=ProsodyStyle(req.style),
         )
         await synth.synthesize_async(pron_dict.apply(line.text), tmp_path)
-        with open(tmp_path, "rb") as f:
-            combined.extend(f.read())
+        temp_parts.append(tmp_path)
 
     out_path = os.path.join(OUTPUT_DIR, f"dialogue_{uuid.uuid4().hex}.mp3")
-    with open(out_path, "wb") as f:
-        f.write(combined)
+    concat_audio_ffmpeg(temp_parts, out_path)
+    for p in temp_parts:
+        if os.path.exists(p):
+            os.remove(p)
     return FileResponse(out_path, media_type="audio/mpeg", filename="dialogue.mp3")
 
 
 @app.post("/api/batch")
 async def batch_generate(req: BatchRequest):
-    outputs = []
-    synth = VietVoiceSynthesizer(voice_id=req.voice_id, style=ProsodyStyle(req.style))
-    for idx, text in enumerate(req.items):
-        if not text.strip():
-            continue
-        fname = f"batch_{idx+1}_{uuid.uuid4().hex[:6]}.mp3"
-        out_path = os.path.join(OUTPUT_DIR, fname)
-        await synth.synthesize_async(pron_dict.apply(text), out_path)
-        outputs.append({"index": idx + 1, "file": fname})
-    return {"count": len(outputs), "files": outputs}
+    async def _run():
+        outputs = []
+        synth = VietVoiceSynthesizer(voice_id=req.voice_id, style=ProsodyStyle(req.style))
+        for idx, text in enumerate(req.items):
+            if not text.strip():
+                continue
+            fname = f"batch_{idx+1}_{uuid.uuid4().hex[:6]}.mp3"
+            out_path = os.path.join(OUTPUT_DIR, fname)
+            await synth.synthesize_async(pron_dict.apply(text), out_path)
+            outputs.append({"index": idx + 1, "file": fname})
+        return {"count": len(outputs), "files": outputs}
+
+    job_id = render_queue.enqueue("batch_tts", _run)
+    return {"job_id": job_id, "status": "queued"}
 
 
 @app.post("/api/audio/edit")
@@ -213,11 +271,9 @@ async def audio_edit(
     fade_out: float = Form(0.0),
     export_format: str = Form("mp3"),
 ):
-    in_path = os.path.join(UPLOAD_DIR, f"edit_{uuid.uuid4().hex}_{audio_file.filename}")
+    in_path = await _save_validated_upload(audio_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, "edit")
     ext = "wav" if export_format == "wav" else "mp3"
     out_path = os.path.join(OUTPUT_DIR, f"edited_{uuid.uuid4().hex}.{ext}")
-    with open(in_path, "wb") as f:
-        f.write(await audio_file.read())
     convert_audio_format(in_path, out_path, volume_db=volume_db, fade_in=fade_in, fade_out=fade_out)
     media_type = "audio/wav" if ext == "wav" else "audio/mpeg"
     return FileResponse(out_path, media_type=media_type, filename=f"edited_audio.{ext}")
@@ -226,22 +282,16 @@ async def audio_edit(
 @app.post("/api/voice-clone")
 async def upload_voice_clone(
     name: str = Form(...),
+    engine: str = Form("local"),
     sample_file: UploadFile = File(...),
 ):
-    clone_dir = os.path.join("studio_data", "voice_clones")
-    os.makedirs(clone_dir, exist_ok=True)
-    save_path = os.path.join(clone_dir, f"{name}_{sample_file.filename}")
-    with open(save_path, "wb") as f:
-        f.write(await sample_file.read())
-    return {"status": "saved", "name": name, "file": save_path}
+    in_path = await _save_validated_upload(sample_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, f"clone_{name}")
+    return await clone_engine.create_clone(name=name, sample_path=in_path, engine=engine)
 
 
 @app.get("/api/voice-clone")
 def list_voice_clones():
-    clone_dir = os.path.join("studio_data", "voice_clones")
-    if not os.path.exists(clone_dir):
-        return []
-    return sorted(os.listdir(clone_dir))
+    return clone_engine.list_clones()
 
 
 @app.post("/api/audio/mix")
@@ -250,13 +300,9 @@ async def audio_mix(
     bgm_file: UploadFile = File(...),
     bgm_volume: float = Form(0.2),
 ):
-    v_path = os.path.join(UPLOAD_DIR, f"v_{uuid.uuid4().hex}_{voice_file.filename}")
-    b_path = os.path.join(UPLOAD_DIR, f"b_{uuid.uuid4().hex}_{bgm_file.filename}")
+    v_path = await _save_validated_upload(voice_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, "mix_v")
+    b_path = await _save_validated_upload(bgm_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, "mix_b")
     out_path = os.path.join(OUTPUT_DIR, f"mixed_{uuid.uuid4().hex}.mp3")
-    with open(v_path, "wb") as f:
-        f.write(await voice_file.read())
-    with open(b_path, "wb") as f:
-        f.write(await bgm_file.read())
     mix_voice_with_bgm(v_path, b_path, out_path, bgm_volume=bgm_volume)
     return FileResponse(out_path, media_type="audio/mpeg", filename="mixed_output.mp3")
 
@@ -266,13 +312,9 @@ async def video_sync(
     video_file: UploadFile = File(...),
     audio_file: UploadFile = File(...),
 ):
-    vid_path = os.path.join(UPLOAD_DIR, f"vid_{uuid.uuid4().hex}_{video_file.filename}")
-    aud_path = os.path.join(UPLOAD_DIR, f"aud_{uuid.uuid4().hex}_{audio_file.filename}")
+    vid_path = await _save_validated_upload(video_file, ALLOWED_VIDEO_EXTS, MAX_VIDEO_BYTES, "vs_vid")
+    aud_path = await _save_validated_upload(audio_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, "vs_aud")
     out_path = os.path.join(OUTPUT_DIR, f"synced_{uuid.uuid4().hex}.mp4")
-    with open(vid_path, "wb") as f:
-        f.write(await video_file.read())
-    with open(aud_path, "wb") as f:
-        f.write(await audio_file.read())
     sync_audio_to_video(vid_path, aud_path, out_path)
     return FileResponse(out_path, media_type="video/mp4", filename="synced_video.mp4")
 

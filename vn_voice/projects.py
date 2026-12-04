@@ -1,57 +1,101 @@
 import json
 import os
+import sqlite3
 import time
 from typing import Any, Dict, List
 
-PROJECTS_DIR = os.path.join("studio_data", "projects")
+DB_PATH = os.path.join("studio_data", "studio.db")
 
 
 class ProjectManager:
-    """Quản lý dự án và phiên bản (Project & Version Management)."""
+    """Quản lý dự án và phiên bản bền vững bằng SQLite."""
 
-    def __init__(self, base_dir: str = PROJECTS_DIR):
-        self.base_dir = base_dir
-        os.makedirs(self.base_dir, exist_ok=True)
+    def __init__(self, db_path: str = DB_PATH):
+        self.db_path = db_path
+        os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
+        self._init_db()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init_db(self):
+        with self._connect() as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS projects (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS project_versions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    project_id TEXT NOT NULL,
+                    version TEXT NOT NULL,
+                    saved_at TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    FOREIGN KEY (project_id) REFERENCES projects(id)
+                )
+                """
+            )
 
     def list_projects(self) -> List[Dict[str, Any]]:
-        items = []
-        for fname in sorted(os.listdir(self.base_dir)):
-            if fname.endswith(".json"):
-                with open(os.path.join(self.base_dir, fname), "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                    items.append({
-                        "id": data["id"],
-                        "name": data["name"],
-                        "updated_at": data["updated_at"],
-                        "versions_count": len(data.get("versions", [])),
-                    })
-        return items
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT p.id, p.name, p.updated_at, COUNT(v.id) AS versions_count
+                FROM projects p
+                LEFT JOIN project_versions v ON p.id = v.project_id
+                GROUP BY p.id
+                ORDER BY p.updated_at DESC
+                """
+            ).fetchall()
+            return [dict(r) for r in rows]
 
     def save_version(self, project_id: str, name: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-        path = os.path.join(self.base_dir, f"{project_id}.json")
         now = time.strftime("%Y-%m-%d %H:%M:%S")
-        if os.path.exists(path):
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        else:
-            data = {"id": project_id, "name": name, "created_at": now, "versions": []}
+        with self._connect() as conn:
+            existing = conn.execute("SELECT id FROM projects WHERE id = ?", (project_id,)).fetchone()
+            if existing:
+                conn.execute("UPDATE projects SET name = ?, updated_at = ? WHERE id = ?", (name, now, project_id))
+            else:
+                conn.execute(
+                    "INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                    (project_id, name, now, now),
+                )
 
-        version_num = len(data["versions"]) + 1
-        data["name"] = name
-        data["updated_at"] = now
-        data["versions"].append({
-            "version": f"v{version_num}",
-            "saved_at": now,
-            "data": payload,
-        })
-
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-        return data
+            count = conn.execute(
+                "SELECT COUNT(*) FROM project_versions WHERE project_id = ?", (project_id,)
+            ).fetchone()[0]
+            version = f"v{count + 1}"
+            conn.execute(
+                "INSERT INTO project_versions (project_id, version, saved_at, payload) VALUES (?, ?, ?, ?)",
+                (project_id, version, now, json.dumps(payload, ensure_ascii=False)),
+            )
+        return self.get_project(project_id)
 
     def get_project(self, project_id: str) -> Dict[str, Any]:
-        path = os.path.join(self.base_dir, f"{project_id}.json")
-        if not os.path.exists(path):
-            raise FileNotFoundError(f"Không tìm thấy dự án '{project_id}'.")
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
+        with self._connect() as conn:
+            proj = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+            if not proj:
+                raise FileNotFoundError(f"Không tìm thấy dự án '{project_id}'.")
+            vers = conn.execute(
+                "SELECT version, saved_at, payload FROM project_versions WHERE project_id = ? ORDER BY id ASC",
+                (project_id,),
+            ).fetchall()
+            return {
+                "id": proj["id"],
+                "name": proj["name"],
+                "created_at": proj["created_at"],
+                "updated_at": proj["updated_at"],
+                "versions": [
+                    {"version": v["version"], "saved_at": v["saved_at"], "data": json.loads(v["payload"])}
+                    for v in vers
+                ],
+            }

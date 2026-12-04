@@ -1,11 +1,61 @@
 import os
 import shutil
 import subprocess
-from typing import Optional
+import time
+from typing import List
 
 
 def has_ffmpeg() -> bool:
     return shutil.which("ffmpeg") is not None
+
+
+def cleanup_old_files(directory: str, max_age_seconds: int = 3600) -> int:
+    """Tự động dọn dẹp file tạm hết hạn."""
+    if not os.path.exists(directory):
+        return 0
+    now = time.time()
+    removed = 0
+    for fname in os.listdir(directory):
+        fpath = os.path.join(directory, fname)
+        if os.path.isfile(fpath) and (now - os.path.getmtime(fpath)) > max_age_seconds:
+            try:
+                os.remove(fpath)
+                removed += 1
+            except OSError:
+                pass
+    return removed
+
+
+def concat_audio_ffmpeg(input_paths: List[str], output_path: str) -> str:
+    """Ghép nhiều file audio bằng FFmpeg concat demuxer để tránh lỗi header/âm thanh."""
+    if not input_paths:
+        raise ValueError("Danh sách file audio trống.")
+    if not has_ffmpeg():
+        # Fallback an toàn nếu môi trường chưa cài ffmpeg
+        combined = bytearray()
+        for p in input_paths:
+            with open(p, "rb") as f:
+                combined.extend(f.read())
+        with open(output_path, "wb") as f:
+            f.write(combined)
+        return output_path
+
+    list_file = output_path + ".txt"
+    with open(list_file, "w", encoding="utf-8") as f:
+        for p in input_paths:
+            abs_p = os.path.abspath(p).replace("'", "'\\''")
+            f.write(f"file '{abs_p}'\n")
+
+    try:
+        cmd = [
+            "ffmpeg", "-y", "-f", "concat", "-safe", "0",
+            "-i", list_file, "-c", "copy", output_path,
+        ]
+        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    finally:
+        if os.path.exists(list_file):
+            os.remove(list_file)
+    return output_path
 
 
 def convert_audio_format(input_path: str, output_path: str, volume_db: float = 0.0, fade_in: float = 0.0, fade_out: float = 0.0) -> str:

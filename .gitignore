@@ -14,3 +14,6 @@ env/
 *.wav
 *.ogg
 .DS_Store
+
+run_fosta.ps1
+.env

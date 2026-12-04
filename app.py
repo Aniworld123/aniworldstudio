@@ -79,6 +79,7 @@ class AIRequest(BaseModel):
     provider: str  # google | claude | gpt | fosta
     api_key: Optional[str] = None
     api_url: Optional[str] = None
+    model: Optional[str] = None  # dùng cho Fosta (vd: gpt-6.2-sol, claude-sonnet-5)
     prompt: str
     mode: str = "script_writer"  # script_writer | voice_director | dialogue
 
@@ -189,6 +190,8 @@ async def auto_produce(req: AIRequest):
                 prompt=req.prompt,
                 system_prompt="Viết kịch bản lời bình ngắn gọn, tự nhiên, có *từ nhấn*.",
                 api_key=req.api_key,
+                api_url=req.api_url,
+                model=req.model,
             )
         except Exception:
             pass
@@ -230,10 +233,24 @@ async def test_ai_connection(req: AIRequest):
             system_prompt="You are a connection tester. Reply only with OK.",
             api_key=req.api_key,
             api_url=req.api_url,
+            model=req.model,
         )
-        return {"status": "ok", "provider": req.provider, "reply": res[:60]}
+        return {"status": "ok", "provider": req.provider, "model": req.model, "reply": res[:60]}
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Kết nối thất bại: {str(e)}")
+        raise HTTPException(status_code=400, detail=f"Kết nối thất bại: {type(e).__name__}: {str(e) or 'không có chi tiết'}")
+
+
+class FostaModelsRequest(BaseModel):
+    api_key: Optional[str] = None
+    api_url: Optional[str] = None
+
+
+@app.post("/api/ai/fosta/models")
+async def fosta_models(req: FostaModelsRequest):
+    try:
+        return {"models": await ai_client.list_fosta_models(api_key=req.api_key, api_url=req.api_url)}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Không lấy được danh sách model Fosta: {str(e)}")
 
 
 @app.get("/api/history")
@@ -282,6 +299,8 @@ async def ai_generate(req: AIRequest):
             prompt=req.prompt,
             system_prompt=sys_prompt,
             api_key=req.api_key,
+            api_url=req.api_url,
+            model=req.model,
         )
         return {"result": result}
     except Exception:

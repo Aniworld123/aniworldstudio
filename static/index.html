@@ -401,21 +401,26 @@ nam_nam | Chào Hoài My, mọi thứ đang rất ổn, team vừa hoàn thành 
 
     <!-- Audio Mixing -->
     <section id="mixing" class="tab">
-      <h2>Audio Mixing (Trộn giọng đọc &amp; Nhạc nền)</h2>
+      <h2>Audio Mixing &amp; Mastering</h2>
       <div class="card">
         <label>File giọng đọc (MP3/WAV)</label><input type="file" id="mix_voice" accept="audio/*" />
         <label>File nhạc nền BGM (MP3/WAV)</label><input type="file" id="mix_bgm" accept="audio/*" />
-        <label>Âm lượng nhạc nền (0.1 - 1.0)</label><input type="number" id="mix_vol" value="0.2" step="0.05" min="0.05" max="1" />
-        <button class="btn" onclick="runMix()">Trộn âm thanh</button>
+        <div class="grid2">
+          <div><label>Âm lượng nhạc nền (0.1 - 1.0)</label><input type="number" id="mix_vol" value="0.2" step="0.05" min="0.05" max="1" /></div>
+          <div><label>Preset Mastering</label><select id="mix_preset"><option value="podcast">YouTube / Podcast (-14 LUFS + Auto-Ducking)</option><option value="tvc">TikTok / TVC (Năng lượng cao)</option></select></div>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;margin-top:0.8rem;"><input type="checkbox" id="mix_ducking" checked style="width:auto;" /> Bật Auto-Ducking (tự giảm nhạc nền khi có giọng nói)</label>
+        <button class="btn" onclick="runMix()">Trộn &amp; Master âm thanh</button>
         <audio id="mix_player" controls style="display:none;"></audio>
       </div>
     </section>
 
     <!-- Video Sync -->
     <section id="videosync" class="tab">
-      <h2>Video Sync (Ghép giọng vào Video MP4)</h2>
+      <h2>Video Dubbing (Ghép giọng vào Video MP4)</h2>
       <div class="card">
-        <label>File Video (MP4)</label><input type="file" id="vs_video" accept="video/mp4" />
+        <label>File Video (MP4)</label><input type="file" id="vs_video" accept="video/mp4" onchange="vs_preview.src=URL.createObjectURL(this.files[0]);vs_preview.style.display='block';" />
+        <video id="vs_preview" controls style="width:100%;max-height:280px;margin-top:0.8rem;display:none;border-radius:8px;"></video>
         <label>File Audio giọng đọc (MP3/WAV)</label><input type="file" id="vs_audio" accept="audio/*" />
         <button class="btn" onclick="runVideoSync()">Ghép Audio vào Video</button>
       </div>
@@ -620,6 +625,7 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       fd.append('voice_file', mix_voice.files[0]);
       fd.append('bgm_file', mix_bgm.files[0]);
       fd.append('bgm_volume', mix_vol.value);
+      fd.append('ducking', mix_ducking.checked);
       const res = await fetch('/api/audio/mix', { method:'POST', body: fd });
       if (!res.ok) return alert(await res.text());
       mix_player.src = URL.createObjectURL(await res.blob());

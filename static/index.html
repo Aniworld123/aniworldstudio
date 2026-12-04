@@ -300,8 +300,12 @@
             </select>
           </div>
         </div>
-        <button class="btn" onclick="runTTS()">Tạo giọng đọc</button>
+        <button class="btn" id="tts_btn" onclick="runTTS()">Tạo giọng đọc</button>
         <audio id="tts_player" controls style="display:none;"></audio>
+      </div>
+      <div class="card">
+        <strong>Lịch sử giọng đọc gần đây</strong>
+        <div id="tts_history_list" style="margin-top:0.6rem;">Đang tải...</div>
       </div>
     </section>
 
@@ -534,9 +538,11 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
 
     async function loadHistory() {
       const data = await (await fetch('/api/history')).json();
-      history_list.innerHTML = data.map(h =>
-        `<div class="list-item"><span><strong>${h.voice_id}</strong> — ${h.text_preview}... <small style="color:var(--muted)">(${h.created_at})</small></span><a class="badge" href="/api/history/file/${h.filename}" download>Tải về</a></div>`
+      const html = data.map(h =>
+        `<div class="list-item"><span><strong>${h.voice_id}</strong> — ${h.text_preview}... <small style="color:var(--muted)">(${h.created_at})</small></span><span style="display:flex;gap:6px;"><button class="btn btn-sec" style="margin:0;padding:0.25rem 0.6rem;font-size:0.8rem;" onclick="tts_player.src='/api/history/file/${h.filename}';tts_player.style.display='block';tts_player.play();">Nghe lại</button><a class="badge" href="/api/history/file/${h.filename}" download>Tải về</a></span></div>`
       ).join('') || 'Chưa có file nào được tạo.';
+      if (document.getElementById('history_list')) history_list.innerHTML = html;
+      if (document.getElementById('tts_history_list')) tts_history_list.innerHTML = html;
     }
 
     function showTab(id, btn) {
@@ -572,22 +578,31 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
     }
 
     async function runTTS() {
-      const mode = tts_lang_mode.value;
-      const selectedVoice = (mode === 'en') ? tts_en_voice.value : tts_voice.value;
-      const res = await fetch('/api/tts', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-          text: tts_text.value, voice_id: selectedVoice, en_voice_id: tts_en_voice.value,
-          age_group: tts_age.value, style: tts_style.value, rate_offset: +tts_rate.value,
-          pitch_offset: +tts_pitch.value, volume_db: +tts_vol.value, export_format: tts_format.value
-        })
-      });
-      if (!res.ok) return alert(await res.text());
-      const blob = await res.blob();
-      tts_player.src = URL.createObjectURL(blob);
-      tts_player.style.display = 'block';
-      tts_player.play();
+      const btn = document.getElementById('tts_btn');
+      btn.disabled = true;
+      btn.innerText = '⏳ Đang tạo giọng đọc...';
+      try {
+        const mode = tts_lang_mode.value;
+        const selectedVoice = (mode === 'en') ? tts_en_voice.value : tts_voice.value;
+        const res = await fetch('/api/tts', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            text: tts_text.value, voice_id: selectedVoice, en_voice_id: tts_en_voice.value,
+            age_group: tts_age.value, style: tts_style.value, rate_offset: +tts_rate.value,
+            pitch_offset: +tts_pitch.value, volume_db: +tts_vol.value, export_format: tts_format.value
+          })
+        });
+        if (!res.ok) return alert(await res.text());
+        const blob = await res.blob();
+        tts_player.src = URL.createObjectURL(blob);
+        tts_player.style.display = 'block';
+        tts_player.play();
+        loadHistory();
+      } finally {
+        btn.disabled = false;
+        btn.innerText = 'Tạo giọng đọc';
+      }
     }
 
     async function loadVoices() {

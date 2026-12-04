@@ -5,6 +5,13 @@ import time
 from typing import List
 
 
+def _run_silent(cmd: list):
+    kwargs = {"check": True, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    subprocess.run(cmd, **kwargs)
+
+
 def get_ffmpeg_exe() -> str:
     sys_ffmpeg = shutil.which("ffmpeg")
     if sys_ffmpeg:

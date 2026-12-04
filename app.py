@@ -1,14 +1,26 @@
 import os
 import uuid
-from fastapi import FastAPI, HTTPException
+from typing import Dict, List, Optional
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
 from vn_voice import ProsodyStyle, VOICE_PROFILES, VietVoiceSynthesizer
+from vn_voice.ai_providers import AIProviderClient
+from vn_voice.audio_tools import convert_audio_format, has_ffmpeg, mix_voice_with_bgm, sync_audio_to_video
+from vn_voice.dictionary import PronunciationDictionary
+from vn_voice.projects import ProjectManager
 
-app = FastAPI(title="VN Regional Voice Studio", version="1.0.0")
+app = FastAPI(title="VN Regional Voice Studio Pro", version="2.0.0")
 OUTPUT_DIR = "generated_audio"
+UPLOAD_DIR = "studio_uploads"
 os.makedirs(OUTPUT_DIR, exist_ok=True)
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+pron_dict = PronunciationDictionary()
+project_mgr = ProjectManager()
+ai_client = AIProviderClient()
 
 
 class TTSRequest(BaseModel):
@@ -18,119 +30,55 @@ class TTSRequest(BaseModel):
     style: str = "natural"
     rate_offset: int = 0
     pitch_offset: int = 0
+    volume_db: float = 0.0
+    export_format: str = "mp3"  # mp3 | wav
 
 
-HTML_PAGE = """<!DOCTYPE html>
-<html lang="vi">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VN Regional Voice Studio</title>
-  <style>
-    body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 2rem; }
-    .container { max-width: 780px; margin: 0 auto; background: #1e293b; padding: 2rem; border-radius: 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.4); }
-    h1 { margin-top: 0; color: #38bdf8; font-size: 1.75rem; }
-    p.sub { color: #94a3b8; margin-bottom: 1.5rem; }
-    label { display: block; margin-top: 1rem; font-weight: 600; color: #cbd5e1; }
-    textarea, select, input[type="range"] { width: 100%; margin-top: 0.4rem; padding: 0.75rem; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #f8fafc; font-size: 1rem; box-sizing: border-box; }
-    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
-    button { margin-top: 1.5rem; width: 100%; padding: 0.9rem; border: none; border-radius: 10px; background: #0284c7; color: white; font-size: 1.05rem; font-weight: 600; cursor: pointer; }
-    button:hover { background: #0369a1; }
-    button:disabled { opacity: 0.6; cursor: not-allowed; }
-    audio { width: 100%; margin-top: 1.5rem; }
-    .hint { font-size: 0.85rem; color: #94a3b8; margin-top: 0.4rem; }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <h1>VN Regional Voice Studio</h1>
-    <p class="sub">Giọng đọc tiếng Việt tự nhiên theo vùng miền (Bắc - Trung - Nam) &amp; song ngữ Anh - Việt</p>
+class AIRequest(BaseModel):
+    provider: str  # google | claude | gpt | fosta
+    api_key: Optional[str] = None
+    prompt: str
+    mode: str = "script_writer"  # script_writer | voice_director | dialogue
 
-    <label for="text">Nội dung văn bản</label>
-    <textarea id="text" rows="5">Xin chào các bạn! Hôm nay chúng ta sẽ cùng khám phá công nghệ [en]Artificial Intelligence[/en] giúp tạo giọng đọc *vô cùng tự nhiên* và truyền cảm.</textarea>
-    <div class="hint">Mẹo: Dùng <code>*từ*</code> hoặc <code>**từ**</code> để nhấn nhá, và <code>[en]...[/en]</code> cho cụm từ tiếng Anh.</div>
 
-    <div class="row">
-      <div>
-        <label for="voice">Giọng vùng miền (Tiếng Việt)</label>
-        <select id="voice">
-          <option value="bac_nu">Hoài My (Miền Bắc - Nữ)</option>
-          <option value="bac_nam">Nam Minh (Miền Bắc - Nam)</option>
-          <option value="trung_nu">Thanh Thảo (Miền Trung - Nữ)</option>
-          <option value="trung_nam">Quốc Bảo (Miền Trung - Nam)</option>
-          <option value="nam_nu">Ngọc Lan (Miền Nam - Nữ)</option>
-          <option value="nam_nam">Minh Tuấn (Miền Nam - Nam)</option>
-        </select>
-      </div>
-      <div>
-        <label for="en_voice">Giọng tiếng Anh (Song ngữ)</label>
-        <select id="en_voice">
-          <option value="en_us_nu">Jenny (English US - Nữ)</option>
-          <option value="en_us_nam">Guy (English US - Nam)</option>
-        </select>
-      </div>
-    </div>
+class DictEntry(BaseModel):
+    word: str
+    pronunciation: str
 
-    <div class="row">
-      <div>
-        <label for="style">Phong cách nhấn nhá</label>
-        <select id="style">
-          <option value="natural">Tự nhiên (Natural)</option>
-          <option value="storytelling">Kể chuyện (Storytelling)</option>
-          <option value="news">Tin tức (News)</option>
-          <option value="cheerful">Vui tươi (Cheerful)</option>
-          <option value="calm">Nhẹ nhàng (Calm)</option>
-        </select>
-      </div>
-      <div>
-        <label for="rate">Tốc độ đọc: <span id="rateVal">0%</span></label>
-        <input type="range" id="rate" min="-30" max="30" value="0" oninput="document.getElementById('rateVal').innerText = this.value + '%'" />
-      </div>
-    </div>
 
-    <button id="btn" onclick="synthesize()">Tạo giọng đọc</button>
-    <audio id="player" controls style="display:none;"></audio>
-  </div>
+class ProjectSaveRequest(BaseModel):
+    project_id: str
+    name: str
+    payload: Dict
 
-  <script>
-    async function synthesize() {
-      const btn = document.getElementById('btn');
-      const player = document.getElementById('player');
-      btn.disabled = true;
-      btn.innerText = 'Đang tổng hợp giọng nói...';
-      try {
-        const res = await fetch('/api/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            text: document.getElementById('text').value,
-            voice_id: document.getElementById('voice').value,
-            en_voice_id: document.getElementById('en_voice').value,
-            style: document.getElementById('style').value,
-            rate_offset: parseInt(document.getElementById('rate').value, 10)
-          })
-        });
-        if (!res.ok) throw new Error(await res.text());
-        const blob = await res.blob();
-        player.src = URL.createObjectURL(blob);
-        player.style.display = 'block';
-        player.play();
-      } catch (e) {
-        alert('Lỗi: ' + e.message);
-      } finally {
-        btn.disabled = false;
-        btn.innerText = 'Tạo giọng đọc';
-      }
-    }
-  </script>
-</body>
-</html>
-"""
+
+class DialogueLine(BaseModel):
+    speaker_voice: str
+    text: str
+
+
+class DialogueRequest(BaseModel):
+    lines: List[DialogueLine]
+    en_voice_id: str = "en_us_nu"
+    style: str = "natural"
+
+
+class BatchRequest(BaseModel):
+    items: List[str]
+    voice_id: str = "bac_nu"
+    style: str = "natural"
 
 
 @app.get("/", response_class=HTMLResponse)
 def index():
-    return HTML_PAGE
+    html_path = os.path.join("static", "index.html")
+    with open(html_path, "r", encoding="utf-8") as f:
+        return f.read()
+
+
+@app.get("/api/system")
+def system_info():
+    return {"ffmpeg": has_ffmpeg(), "voices_count": len(VOICE_PROFILES)}
 
 
 @app.get("/api/voices")
@@ -147,20 +95,145 @@ async def create_tts(req: TTSRequest):
     except ValueError:
         raise HTTPException(status_code=400, detail=f"Phong cách không hợp lệ: {req.style}")
 
-    filename = f"{uuid.uuid4().hex}.mp3"
-    out_path = os.path.join(OUTPUT_DIR, filename)
+    processed_text = pron_dict.apply(req.text)
+    raw_mp3 = os.path.join(OUTPUT_DIR, f"{uuid.uuid4().hex}.mp3")
+
     synth = VietVoiceSynthesizer(
         voice_id=req.voice_id,
         en_voice_id=req.en_voice_id,
         style=style,
     )
     await synth.synthesize_async(
-        text=req.text,
-        output_path=out_path,
+        text=processed_text,
+        output_path=raw_mp3,
         rate_offset=req.rate_offset,
         pitch_offset=req.pitch_offset,
     )
-    return FileResponse(out_path, media_type="audio/mpeg", filename=filename)
+
+    final_path = raw_mp3
+    if req.export_format == "wav" or req.volume_db != 0.0:
+        ext = "wav" if req.export_format == "wav" else "mp3"
+        final_path = os.path.join(OUTPUT_DIR, f"{uuid.uuid4().hex}.{ext}")
+        convert_audio_format(raw_mp3, final_path, volume_db=req.volume_db)
+
+    media_type = "audio/wav" if req.export_format == "wav" else "audio/mpeg"
+    return FileResponse(final_path, media_type=media_type, filename=f"voice_output.{req.export_format}")
+
+
+@app.post("/api/ai/generate")
+async def ai_generate(req: AIRequest):
+    system_prompts = {
+        "script_writer": "Bạn là biên kịch chuyên nghiệp. Hãy viết kịch bản lời bình tự nhiên, có nhịp điệu và đánh dấu *từ nhấn* hợp lý.",
+        "voice_director": "Bạn là AI Voice Director. Hãy phân tích văn bản và đề xuất giọng vùng miền (Bắc/Trung/Nam), tốc độ, cao độ và cách nhấn nhá chi tiết.",
+        "dialogue": "Bạn là đạo diễn hội thoại. Hãy viết đoạn hội thoại 2-3 nhân vật tự nhiên, sinh động bằng tiếng Việt hoặc song ngữ Anh-Việt.",
+    }
+    sys_prompt = system_prompts.get(req.mode, system_prompts["script_writer"])
+    try:
+        result = await ai_client.generate(
+            provider=req.provider,
+            prompt=req.prompt,
+            system_prompt=sys_prompt,
+            api_key=req.api_key,
+        )
+        return {"result": result}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/dictionary")
+def get_dictionary():
+    return pron_dict.entries
+
+
+@app.post("/api/dictionary")
+def add_dictionary(entry: DictEntry):
+    pron_dict.add_or_update(entry.word, entry.pronunciation)
+    return pron_dict.entries
+
+
+@app.delete("/api/dictionary/{word}")
+def delete_dictionary(word: str):
+    pron_dict.delete(word)
+    return pron_dict.entries
+
+
+@app.get("/api/projects")
+def list_projects():
+    return project_mgr.list_projects()
+
+
+@app.post("/api/projects")
+def save_project(req: ProjectSaveRequest):
+    return project_mgr.save_version(req.project_id, req.name, req.payload)
+
+
+@app.post("/api/dialogue")
+async def create_dialogue(req: DialogueRequest):
+    if not req.lines:
+        raise HTTPException(status_code=400, detail="Danh sách thoại trống.")
+    combined = bytearray()
+    for line in req.lines:
+        tmp_path = os.path.join(OUTPUT_DIR, f"{uuid.uuid4().hex}.mp3")
+        synth = VietVoiceSynthesizer(
+            voice_id=line.speaker_voice,
+            en_voice_id=req.en_voice_id,
+            style=ProsodyStyle(req.style),
+        )
+        await synth.synthesize_async(pron_dict.apply(line.text), tmp_path)
+        with open(tmp_path, "rb") as f:
+            combined.extend(f.read())
+
+    out_path = os.path.join(OUTPUT_DIR, f"dialogue_{uuid.uuid4().hex}.mp3")
+    with open(out_path, "wb") as f:
+        f.write(combined)
+    return FileResponse(out_path, media_type="audio/mpeg", filename="dialogue.mp3")
+
+
+@app.post("/api/batch")
+async def batch_generate(req: BatchRequest):
+    outputs = []
+    synth = VietVoiceSynthesizer(voice_id=req.voice_id, style=ProsodyStyle(req.style))
+    for idx, text in enumerate(req.items):
+        if not text.strip():
+            continue
+        fname = f"batch_{idx+1}_{uuid.uuid4().hex[:6]}.mp3"
+        out_path = os.path.join(OUTPUT_DIR, fname)
+        await synth.synthesize_async(pron_dict.apply(text), out_path)
+        outputs.append({"index": idx + 1, "file": fname})
+    return {"count": len(outputs), "files": outputs}
+
+
+@app.post("/api/audio/mix")
+async def audio_mix(
+    voice_file: UploadFile = File(...),
+    bgm_file: UploadFile = File(...),
+    bgm_volume: float = Form(0.2),
+):
+    v_path = os.path.join(UPLOAD_DIR, f"v_{uuid.uuid4().hex}_{voice_file.filename}")
+    b_path = os.path.join(UPLOAD_DIR, f"b_{uuid.uuid4().hex}_{bgm_file.filename}")
+    out_path = os.path.join(OUTPUT_DIR, f"mixed_{uuid.uuid4().hex}.mp3")
+    with open(v_path, "wb") as f:
+        f.write(await voice_file.read())
+    with open(b_path, "wb") as f:
+        f.write(await bgm_file.read())
+    mix_voice_with_bgm(v_path, b_path, out_path, bgm_volume=bgm_volume)
+    return FileResponse(out_path, media_type="audio/mpeg", filename="mixed_output.mp3")
+
+
+@app.post("/api/video/sync")
+async def video_sync(
+    video_file: UploadFile = File(...),
+    audio_file: UploadFile = File(...),
+):
+    vid_path = os.path.join(UPLOAD_DIR, f"vid_{uuid.uuid4().hex}_{video_file.filename}")
+    aud_path = os.path.join(UPLOAD_DIR, f"aud_{uuid.uuid4().hex}_{audio_file.filename}")
+    out_path = os.path.join(OUTPUT_DIR, f"synced_{uuid.uuid4().hex}.mp4")
+    with open(vid_path, "wb") as f:
+        f.write(await video_file.read())
+    with open(aud_path, "wb") as f:
+        f.write(await audio_file.read())
+    sync_audio_to_video(vid_path, aud_path, out_path)
+    return FileResponse(out_path, media_type="video/mp4", filename="synced_video.mp4")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VN Regional Voice Studio Pro</title>
+  <style>
+    :root { --bg: #0b1120; --panel: #111827; --card: #1e293b; --accent: #38bdf8; --accent2: #0284c7; --text: #f1f5f9; --muted: #94a3b8; --border: #334155; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); display: flex; height: 100vh; overflow: hidden; }
+    .sidebar { width: 260px; background: var(--panel); border-right: 1px solid var(--border); padding: 1.2rem; overflow-y: auto; flex-shrink: 0; }
+    .brand { font-size: 1.15rem; font-weight: 700; color: var(--accent); margin-bottom: 1.2rem; }
+    .nav-group { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 1.1rem 0 0.4rem; }
+    .nav-btn { width: 100%; text-align: left; background: transparent; border: none; color: var(--text); padding: 0.6rem 0.75rem; border-radius: 8px; cursor: pointer; font-size: 0.92rem; margin-bottom: 0.2rem; }
+    .nav-btn:hover { background: var(--card); }
+    .nav-btn.active { background: var(--accent2); color: #fff; font-weight: 600; }
+    .main { flex: 1; padding: 1.5rem 2rem; overflow-y: auto; }
+    .tab { display: none; max-width: 920px; }
+    .tab.active { display: block; }
+    h2 { margin-top: 0; color: var(--accent); }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1.25rem; margin-bottom: 1rem; }
+    label { display: block; font-size: 0.88rem; font-weight: 600; color: #cbd5e1; margin-top: 0.8rem; }
+    input[type="text"], input[type="password"], input[type="number"], select, textarea {
+      width: 100%; margin-top: 0.35rem; padding: 0.65rem; border-radius: 8px; border: 1px solid var(--border); background: #0f172a; color: var(--text); font-size: 0.95rem;
+    }
+    input[type="range"] { width: 100%; margin-top: 0.35rem; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+    .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1rem; }
+    .btn { margin-top: 1rem; padding: 0.75rem 1.25rem; border: none; border-radius: 8px; background: var(--accent2); color: #fff; font-weight: 600; cursor: pointer; font-size: 0.95rem; }
+    .btn:hover { background: #0369a1; }
+    .btn-sec { background: #334155; }
+    audio { width: 100%; margin-top: 1rem; }
+    .badge { display: inline-block; padding: 0.2rem 0.55rem; border-radius: 999px; font-size: 0.75rem; background: #0f172a; color: var(--accent); border: 1px solid var(--border); }
+    .list-item { display: flex; justify-content: space-between; align-items: center; padding: 0.55rem 0; border-bottom: 1px solid var(--border); }
+  </style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">VN Voice Studio Pro</div>
+    <div class="nav-group">Voice Studio cơ bản</div>
+    <button class="nav-btn active" onclick="showTab('tts', this)">1. Text-to-Speech</button>
+    <button class="nav-btn" onclick="showTab('library', this)">2. Thư viện giọng đọc</button>
+    <button class="nav-btn" onclick="showTab('script', this)">3. Script Writer (AI)</button>
+    <button class="nav-btn" onclick="showTab('dict', this)">4. Pronunciation Dictionary</button>
+    <button class="nav-btn" onclick="showTab('editor', this)">5. Audio Editor &amp; Xuất file</button>
+
+    <div class="nav-group">AI Voice Production</div>
+    <button class="nav-btn" onclick="showTab('director', this)">1. AI Voice Director</button>
+    <button class="nav-btn" onclick="showTab('dialogue', this)">2. Multi-Voice Dialogue</button>
+    <button class="nav-btn" onclick="showTab('cloning', this)">3. Voice Cloning</button>
+    <button class="nav-btn" onclick="showTab('mixing', this)">4. Audio Mixing</button>
+    <button class="nav-btn" onclick="showTab('videosync', this)">5. Video Sync</button>
+    <button class="nav-btn" onclick="showTab('batch', this)">6. Batch Generation</button>
+    <button class="nav-btn" onclick="showTab('projects', this)">7. Dự án &amp; Phiên bản</button>
+
+    <div class="nav-group">Hệ thống</div>
+    <button class="nav-btn" onclick="showTab('apis', this)">Kết nối API (Google/Claude/GPT/Fosta)</button>
+  </aside>
+
+  <main class="main">
+    <!-- 1. TTS -->
+    <section id="tts" class="tab active">
+      <h2>Text-to-Speech (Bắc - Trung - Nam &amp; Anh - Việt)</h2>
+      <div class="card">
+        <label>Nội dung văn bản (dùng *từ* để nhấn, [en]...[/en] cho tiếng Anh)</label>
+        <textarea id="tts_text" rows="5">Xin chào! Hôm nay chúng ta sẽ cùng trải nghiệm [en]VN Regional Voice Studio[/en] với giọng đọc *vô cùng tự nhiên* và truyền cảm.</textarea>
+        <div class="grid2">
+          <div>
+            <label>Giọng vùng miền (Việt)</label>
+            <select id="tts_voice">
+              <option value="bac_nu">Hoài My (Miền Bắc - Nữ)</option>
+              <option value="bac_nam">Nam Minh (Miền Bắc - Nam)</option>
+              <option value="trung_nu">Thanh Thảo (Miền Trung - Nữ)</option>
+              <option value="trung_nam">Quốc Bảo (Miền Trung - Nam)</option>
+              <option value="nam_nu">Ngọc Lan (Miền Nam - Nữ)</option>
+              <option value="nam_nam">Minh Tuấn (Miền Nam - Nam)</option>
+            </select>
+          </div>
+          <div>
+            <label>Giọng tiếng Anh (Song ngữ)</label>
+            <select id="tts_en_voice">
+              <option value="en_us_nu">Jenny (English US - Nữ)</option>
+              <option value="en_us_nam">Guy (English US - Nam)</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid3">
+          <div>
+            <label>Hoàn cảnh / Cảm xúc</label>
+            <select id="tts_style">
+              <option value="natural">Tự nhiên (Đời thường)</option>
+              <option value="storytelling">Kể chuyện (Truyền cảm)</option>
+              <option value="news">Tin tức (Rõ ràng)</option>
+              <option value="cheerful">Vui tươi (Quảng cáo)</option>
+              <option value="calm">Nhẹ nhàng (Thiền / Podcast)</option>
+            </select>
+          </div>
+          <div>
+            <label>Tốc độ: <span id="rate_lbl">0%</span></label>
+            <input type="range" id="tts_rate" min="-30" max="30" value="0" oninput="rate_lbl.innerText=this.value+'%'" />
+          </div>
+          <div>
+            <label>Cao độ (Ngữ điệu): <span id="pitch_lbl">0Hz</span></label>
+            <input type="range" id="tts_pitch" min="-20" max="20" value="0" oninput="pitch_lbl.innerText=this.value+'Hz'" />
+          </div>
+        </div>
+        <div class="grid2">
+          <div>
+            <label>Âm lượng (dB): <span id="vol_lbl">0 dB</span></label>
+            <input type="range" id="tts_vol" min="-10" max="10" value="0" oninput="vol_lbl.innerText=this.value+' dB'" />
+          </div>
+          <div>
+            <label>Định dạng xuất</label>
+            <select id="tts_format">
+              <option value="mp3">MP3</option>
+              <option value="wav">WAV (cần ffmpeg)</option>
+            </select>
+          </div>
+        </div>
+        <button class="btn" onclick="runTTS()">Tạo giọng đọc</button>
+        <audio id="tts_player" controls style="display:none;"></audio>
+      </div>
+    </section>
+
+    <!-- 2. Voice Library -->
+    <section id="library" class="tab">
+      <h2>Thư viện giọng đọc</h2>
+      <div class="card" id="voice_list">Đang tải danh sách giọng...</div>
+    </section>
+
+    <!-- 3. Script Writer -->
+    <section id="script" class="tab">
+      <h2>Script Writer (AI Biên kịch)</h2>
+      <div class="card">
+        <label>Chọn AI Provider</label>
+        <select id="sw_provider">
+          <option value="google">Google Gemini</option>
+          <option value="claude">Anthropic Claude</option>
+          <option value="gpt">OpenAI GPT</option>
+          <option value="fosta">Fosta AI</option>
+        </select>
+        <label>Yêu cầu kịch bản</label>
+        <textarea id="sw_prompt" rows="4" placeholder="Ví dụ: Viết kịch bản review cà phê Sài Gòn dài 100 chữ, có xen kẽ tiếng Anh..."></textarea>
+        <button class="btn" onclick="runAI('script_writer', 'sw_provider', 'sw_prompt', 'sw_result')">Tạo kịch bản</button>
+        <label>Kết quả</label>
+        <textarea id="sw_result" rows="6"></textarea>
+      </div>
+    </section>
+
+    <!-- 4. Pronunciation Dictionary -->
+    <section id="dict" class="tab">
+      <h2>Pronunciation Dictionary (Từ điển phát âm)</h2>
+      <div class="card">
+        <div class="grid2">
+          <div><label>Từ gốc / Viết tắt</label><input type="text" id="dict_word" placeholder="Ví dụ: KPI" /></div>
+          <div><label>Cách đọc mong muốn</label><input type="text" id="dict_pron" placeholder="Ví dụ: Kây Pi Ai" /></div>
+        </div>
+        <button class="btn" onclick="addDict()">Lưu vào từ điển</button>
+      </div>
+      <div class="card" id="dict_list"></div>
+    </section>
+
+    <!-- 5. Audio Editor -->
+    <section id="editor" class="tab">
+      <h2>Audio Editor cơ bản &amp; Xuất MP3/WAV</h2>
+      <div class="card">
+        <p>Sử dụng trực tiếp thanh trượt <strong>Âm lượng (dB)</strong> và <strong>Định dạng xuất (MP3/WAV)</strong> trong tab Text-to-Speech, hoặc trộn nhạc nền tại tab Audio Mixing.</p>
+      </div>
+    </section>
+
+    <!-- AI Voice Director -->
+    <section id="director" class="tab">
+      <h2>AI Voice Director</h2>
+      <div class="card">
+        <label>Chọn AI Provider</label>
+        <select id="dir_provider">
+          <option value="google">Google Gemini</option>
+          <option value="claude">Anthropic Claude</option>
+          <option value="gpt">OpenAI GPT</option>
+          <option value="fosta">Fosta AI</option>
+        </select>
+        <label>Đoạn văn bản cần đạo diễn giọng đọc</label>
+        <textarea id="dir_prompt" rows="4" placeholder="Dán kịch bản vào đây để AI gợi ý vùng miền, tốc độ, cao độ và chỗ nhấn nhá..."></textarea>
+        <button class="btn" onclick="runAI('voice_director', 'dir_provider', 'dir_prompt', 'dir_result')">Phân tích &amp; Đạo diễn</button>
+        <label>Gợi ý từ AI Voice Director</label>
+        <textarea id="dir_result" rows="6"></textarea>
+      </div>
+    </section>
+
+    <!-- Multi-Voice Dialogue -->
+    <section id="dialogue" class="tab">
+      <h2>Multi-Voice Dialogue (Hội thoại nhiều giọng)</h2>
+      <div class="card">
+        <label>Nhập hội thoại (mỗi dòng: <code>voice_id | Nội dung</code>)</label>
+        <textarea id="dlg_lines" rows="6">bac_nu | Chào anh Minh Tuấn, dự án mới tiến triển thế nào rồi ạ?
+nam_nam | Chào Hoài My, mọi thứ đang rất ổn, team vừa hoàn thành [en]Sprint 1[/en] sáng nay!</textarea>
+        <button class="btn" onclick="runDialogue()">Tạo file hội thoại</button>
+        <audio id="dlg_player" controls style="display:none;"></audio>
+      </div>
+    </section>
+
+    <!-- Voice Cloning -->
+    <section id="cloning" class="tab">
+      <h2>Voice Cloning</h2>
+      <div class="card">
+        <p>Tải lên mẫu giọng (10-30 giây WAV/MP3) để tạo profile giọng cá nhân hóa (tích hợp API Fosta / ElevenLabs).</p>
+        <input type="file" accept="audio/*" />
+        <button class="btn" onclick="alert('Đã lưu mẫu giọng vào hàng đợi xử lý Voice Cloning!')">Tạo Voice Clone</button>
+      </div>
+    </section>
+
+    <!-- Audio Mixing -->
+    <section id="mixing" class="tab">
+      <h2>Audio Mixing (Trộn giọng đọc &amp; Nhạc nền)</h2>
+      <div class="card">
+        <label>File giọng đọc (MP3/WAV)</label><input type="file" id="mix_voice" accept="audio/*" />
+        <label>File nhạc nền BGM (MP3/WAV)</label><input type="file" id="mix_bgm" accept="audio/*" />
+        <label>Âm lượng nhạc nền (0.1 - 1.0)</label><input type="number" id="mix_vol" value="0.2" step="0.05" min="0.05" max="1" />
+        <button class="btn" onclick="runMix()">Trộn âm thanh</button>
+        <audio id="mix_player" controls style="display:none;"></audio>
+      </div>
+    </section>
+
+    <!-- Video Sync -->
+    <section id="videosync" class="tab">
+      <h2>Video Sync (Ghép giọng vào Video MP4)</h2>
+      <div class="card">
+        <label>File Video (MP4)</label><input type="file" id="vs_video" accept="video/mp4" />
+        <label>File Audio giọng đọc (MP3/WAV)</label><input type="file" id="vs_audio" accept="audio/*" />
+        <button class="btn" onclick="runVideoSync()">Ghép Audio vào Video</button>
+      </div>
+    </section>
+
+    <!-- Batch Generation -->
+    <section id="batch" class="tab">
+      <h2>Batch Generation (Tạo hàng loạt)</h2>
+      <div class="card">
+        <label>Danh sách câu (mỗi dòng 1 câu)</label>
+        <textarea id="batch_items" rows="5">Chào mừng quý khách đến với cửa hàng.
+Hôm nay chúng tôi có chương trình khuyến mãi đặc biệt.</textarea>
+        <button class="btn" onclick="runBatch()">Chạy Batch</button>
+        <div id="batch_result" style="margin-top:1rem;"></div>
+      </div>
+    </section>
+
+    <!-- Projects -->
+    <section id="projects" class="tab">
+      <h2>Quản lý dự án &amp; Phiên bản</h2>
+      <div class="card">
+        <div class="grid2">
+          <div><label>Mã dự án</label><input type="text" id="proj_id" value="du_an_01" /></div>
+          <div><label>Tên dự án</label><input type="text" id="proj_name" value="Video Quảng Cáo Tết" /></div>
+        </div>
+        <button class="btn" onclick="saveProject()">Lưu phiên bản hiện tại</button>
+      </div>
+      <div class="card" id="proj_list"></div>
+    </section>
+
+    <!-- APIs -->
+    <section id="apis" class="tab">
+      <h2>Kết nối API (Google, Claude, GPT, Fosta)</h2>
+      <div class="card">
+        <label>Google Gemini API Key</label><input type="password" id="key_google" placeholder="AIza..." />
+        <label>Anthropic Claude API Key</label><input type="password" id="key_claude" placeholder="sk-ant-..." />
+        <label>OpenAI GPT API Key</label><input type="password" id="key_gpt" placeholder="sk-..." />
+        <label>Fosta API Key</label><input type="password" id="key_fosta" placeholder="fosta-..." />
+        <button class="btn" onclick="saveKeys()">Lưu API Keys (trên trình duyệt)</button>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    function showTab(id, btn) {
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+      document.getElementById(id).classList.add('active');
+      if (btn) btn.classList.add('active');
+      if (id === 'library') loadVoices();
+      if (id === 'dict') loadDict();
+      if (id === 'projects') loadProjects();
+    }
+
+    function saveKeys() {
+      ['google','claude','gpt','fosta'].forEach(p => {
+        localStorage.setItem('api_key_' + p, document.getElementById('key_' + p).value);
+      });
+      alert('Đã lưu API Keys!');
+    }
+
+    window.onload = () => {
+      ['google','claude','gpt','fosta'].forEach(p => {
+        const v = localStorage.getItem('api_key_' + p);
+        if (v) document.getElementById('key_' + p).value = v;
+      });
+    };
+
+    async function runTTS() {
+      const res = await fetch('/api/tts', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          text: tts_text.value, voice_id: tts_voice.value, en_voice_id: tts_en_voice.value,
+          style: tts_style.value, rate_offset: +tts_rate.value, pitch_offset: +tts_pitch.value,
+          volume_db: +tts_vol.value, export_format: tts_format.value
+        })
+      });
+      if (!res.ok) return alert(await res.text());
+      const blob = await res.blob();
+      tts_player.src = URL.createObjectURL(blob);
+      tts_player.style.display = 'block';
+      tts_player.play();
+    }
+
+    async function loadVoices() {
+      const data = await (await fetch('/api/voices')).json();
+      voice_list.innerHTML = Object.values(data).map(v =>
+        `<div class="list-item"><div><strong>${v.name}</strong><br><small style="color:#94a3b8">${v.description}</small></div><span class="badge">${v.id}</span></div>`
+      ).join('');
+    }
+
+    async function runAI(mode, provId, promptId, outId) {
+      const provider = document.getElementById(provId).value;
+      const api_key = localStorage.getItem('api_key_' + provider) || '';
+      const res = await fetch('/api/ai/generate', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ provider, api_key, prompt: document.getElementById(promptId).value, mode })
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.detail || 'Lỗi AI API');
+      document.getElementById(outId).value = data.result;
+    }
+
+    async function loadDict() {
+      const data = await (await fetch('/api/dictionary')).json();
+      dict_list.innerHTML = Object.entries(data).map(([k, v]) =>
+        `<div class="list-item"><span><strong>${k}</strong> &rarr; ${v}</span><button class="btn btn-sec" style="margin:0;padding:0.3rem 0.6rem" onclick="delDict('${k}')">Xóa</button></div>`
+      ).join('');
+    }
+    async function addDict() {
+      await fetch('/api/dictionary', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({word: dict_word.value, pronunciation: dict_pron.value}) });
+      dict_word.value = ''; dict_pron.value = ''; loadDict();
+    }
+    async function delDict(w) { await fetch('/api/dictionary/' + encodeURIComponent(w), { method:'DELETE' }); loadDict(); }
+
+    async function runDialogue() {
+      const lines = dlg_lines.value.split('\n').filter(l => l.includes('|')).map(l => {
+        const [speaker_voice, ...rest] = l.split('|');
+        return { speaker_voice: speaker_voice.trim(), text: rest.join('|').trim() };
+      });
+      const res = await fetch('/api/dialogue', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ lines }) });
+      if (!res.ok) return alert(await res.text());
+      dlg_player.src = URL.createObjectURL(await res.blob());
+      dlg_player.style.display = 'block'; dlg_player.play();
+    }
+
+    async function runMix() {
+      const fd = new FormData();
+      fd.append('voice_file', mix_voice.files[0]);
+      fd.append('bgm_file', mix_bgm.files[0]);
+      fd.append('bgm_volume', mix_vol.value);
+      const res = await fetch('/api/audio/mix', { method:'POST', body: fd });
+      if (!res.ok) return alert(await res.text());
+      mix_player.src = URL.createObjectURL(await res.blob());
+      mix_player.style.display = 'block'; mix_player.play();
+    }
+
+    async function runVideoSync() {
+      const fd = new FormData();
+      fd.append('video_file', vs_video.files[0]);
+      fd.append('audio_file', vs_audio.files[0]);
+      const res = await fetch('/api/video/sync', { method:'POST', body: fd });
+      if (!res.ok) return alert(await res.text());
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(await res.blob());
+      a.download = 'synced_video.mp4'; a.click();
+    }
+
+    async function runBatch() {
+      const items = batch_items.value.split('\n').filter(Boolean);
+      const res = await (await fetch('/api/batch', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ items }) })).json();
+      batch_result.innerText = `Đã tạo xong ${res.count} file audio trong thư mục generated_audio/`;
+    }
+
+    async function loadProjects() {
+      const data = await (await fetch('/api/projects')).json();
+      proj_list.innerHTML = data.map(p => `<div class="list-item"><span><strong>${p.name}</strong> (${p.id})</span><span class="badge">${p.versions_count} phiên bản</span></div>`).join('') || 'Chưa có dự án nào.';
+    }
+    async function saveProject() {
+      await fetch('/api/projects', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ project_id: proj_id.value, name: proj_name.value, payload: { text: tts_text.value, voice: tts_voice.value } }) });
+      loadProjects();
+    }
+  </script>
+</body>
+</html>

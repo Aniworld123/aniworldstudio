@@ -5,16 +5,26 @@ from typing import List, Tuple
 
 class ProsodyStyle(str, Enum):
     NATURAL = "natural"          # Tự nhiên, đời thường
+    CORPORATE = "corporate"      # Giọng doanh nghiệp, giới thiệu công ty
+    COMMERCIAL = "commercial"    # TVC, quảng cáo, bán hàng
+    EVENT = "event"              # MC, khai mạc, gala dinner, sự kiện
+    DOCUMENTARY = "documentary"  # Thuyết minh phim tài liệu
+    NEWS = "news"                # Bản tin, truyền thông
+    PODCAST = "podcast"          # Hội thoại, kể chuyện
     STORYTELLING = "storytelling"  # Kể chuyện, nhấn nhá sâu
-    NEWS = "news"                # Tin tức, rành mạch
     CHEERFUL = "cheerful"        # Vui tươi, năng lượng
     CALM = "calm"                # Nhẹ nhàng, thư giãn
 
 
 STYLE_PRESETS = {
     ProsodyStyle.NATURAL: {"rate_offset": 0, "pitch_offset": 0},
-    ProsodyStyle.STORYTELLING: {"rate_offset": -6, "pitch_offset": -2},
+    ProsodyStyle.CORPORATE: {"rate_offset": -2, "pitch_offset": -2},
+    ProsodyStyle.COMMERCIAL: {"rate_offset": 6, "pitch_offset": 6},
+    ProsodyStyle.EVENT: {"rate_offset": 2, "pitch_offset": 5},
+    ProsodyStyle.DOCUMENTARY: {"rate_offset": -8, "pitch_offset": -6},
     ProsodyStyle.NEWS: {"rate_offset": 3, "pitch_offset": 2},
+    ProsodyStyle.PODCAST: {"rate_offset": -4, "pitch_offset": -1},
+    ProsodyStyle.STORYTELLING: {"rate_offset": -6, "pitch_offset": -2},
     ProsodyStyle.CHEERFUL: {"rate_offset": 6, "pitch_offset": 8},
     ProsodyStyle.CALM: {"rate_offset": -10, "pitch_offset": -5},
 }

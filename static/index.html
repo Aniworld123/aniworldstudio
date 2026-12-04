@@ -150,16 +150,13 @@
       <div class="card">
         <label>Nội dung văn bản (dùng *từ* để nhấn, [en]...[/en] cho tiếng Anh)</label>
         <textarea id="tts_text" rows="5">Xin chào! Hôm nay chúng ta sẽ cùng trải nghiệm [en]VN Regional Voice Studio[/en] với giọng đọc *vô cùng tự nhiên* và truyền cảm.</textarea>
-        <div class="grid3">
+        <div class="grid2">
           <div>
-            <label>Giọng vùng miền (Việt)</label>
-            <select id="tts_voice">
-              <option value="bac_nu">Hoài My (Miền Bắc - Nữ)</option>
-              <option value="bac_nam">Nam Minh (Miền Bắc - Nam)</option>
-              <option value="trung_nu">Thanh Thảo (Miền Trung - Nữ)</option>
-              <option value="trung_nam">Quốc Bảo (Miền Trung - Nam)</option>
-              <option value="nam_nu">Ngọc Lan (Miền Nam - Nữ)</option>
-              <option value="nam_nam">Minh Tuấn (Miền Nam - Nam)</option>
+            <label>Chế độ ngôn ngữ</label>
+            <select id="tts_lang_mode" onchange="toggleLangMode()">
+              <option value="vi">Chỉ Tiếng Việt (Vùng miền)</option>
+              <option value="en">Chỉ Tiếng Anh (English)</option>
+              <option value="bilingual" selected>Song ngữ Anh - Việt</option>
             </select>
           </div>
           <div>
@@ -172,8 +169,21 @@
               <option value="elder">Cao tuổi (Trầm ấm, chậm rãi)</option>
             </select>
           </div>
-          <div>
-            <label>Giọng tiếng Anh (Song ngữ)</label>
+        </div>
+        <div class="grid2">
+          <div id="vi_voice_box">
+            <label>Giọng vùng miền (Việt)</label>
+            <select id="tts_voice">
+              <option value="bac_nu">Hoài My (Miền Bắc - Nữ)</option>
+              <option value="bac_nam">Nam Minh (Miền Bắc - Nam)</option>
+              <option value="trung_nu">Thanh Thảo (Miền Trung - Nữ)</option>
+              <option value="trung_nam">Quốc Bảo (Miền Trung - Nam)</option>
+              <option value="nam_nu">Ngọc Lan (Miền Nam - Nữ)</option>
+              <option value="nam_nam">Minh Tuấn (Miền Nam - Nam)</option>
+            </select>
+          </div>
+          <div id="en_voice_box">
+            <label>Giọng tiếng Anh</label>
             <select id="tts_en_voice">
               <option value="en_us_nu">Jenny (English US - Nữ)</option>
               <option value="en_us_nam">Guy (English US - Nam)</option>
@@ -407,12 +417,20 @@ Hôm nay chúng tôi có chương trình khuyến mãi đặc biệt.</textarea>
       });
     };
 
+    function toggleLangMode() {
+      const mode = tts_lang_mode.value;
+      vi_voice_box.style.display = (mode === 'en') ? 'none' : 'block';
+      en_voice_box.style.display = (mode === 'vi') ? 'none' : 'block';
+    }
+
     async function runTTS() {
+      const mode = tts_lang_mode.value;
+      const selectedVoice = (mode === 'en') ? tts_en_voice.value : tts_voice.value;
       const res = await fetch('/api/tts', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
-          text: tts_text.value, voice_id: tts_voice.value, en_voice_id: tts_en_voice.value,
+          text: tts_text.value, voice_id: selectedVoice, en_voice_id: tts_en_voice.value,
           age_group: tts_age.value, style: tts_style.value, rate_offset: +tts_rate.value,
           pitch_offset: +tts_pitch.value, volume_db: +tts_vol.value, export_format: tts_format.value
         })

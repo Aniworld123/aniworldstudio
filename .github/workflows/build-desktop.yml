@@ -1,0 +1,45 @@
+name: Build Windows & macOS Desktop App
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt pyinstaller
+      - name: Build Windows EXE
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name "VN_Voice_Studio" --add-data "static;static" desktop.py
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VN_Voice_Studio-Windows
+          path: dist/VN_Voice_Studio.exe
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt pyinstaller
+      - name: Build macOS App
+        run: |
+          pyinstaller --noconfirm --windowed --name "VN_Voice_Studio" --add-data "static:static" desktop.py
+      - name: Upload macOS Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VN_Voice_Studio-macOS
+          path: dist/VN_Voice_Studio.app

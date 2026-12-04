@@ -5,8 +5,19 @@ import time
 from typing import List
 
 
+def get_ffmpeg_exe() -> str:
+    sys_ffmpeg = shutil.which("ffmpeg")
+    if sys_ffmpeg:
+        return sys_ffmpeg
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return ""
+
+
 def has_ffmpeg() -> bool:
-    return shutil.which("ffmpeg") is not None
+    return bool(get_ffmpeg_exe())
 
 
 def cleanup_old_files(directory: str, max_age_seconds: int = 3600) -> int:

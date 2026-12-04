@@ -83,17 +83,28 @@ def convert_audio_format(input_path: str, output_path: str, volume_db: float = 0
     return output_path
 
 
-def mix_voice_with_bgm(voice_path: str, bgm_path: str, output_path: str, bgm_volume: float = 0.2) -> str:
-    """Audio Mixing: Trộn giọng đọc với nhạc nền (BGM)."""
+def mix_voice_with_bgm(voice_path: str, bgm_path: str, output_path: str, bgm_volume: float = 0.2, ducking: bool = True) -> str:
+    """Audio Mixing: Trộn giọng đọc với nhạc nền (BGM), hỗ trợ Auto-Ducking & Loudness Normalization."""
     if not has_ffmpeg():
         raise RuntimeError("Chưa cài đặt ffmpeg để trộn âm thanh.")
+
+    if ducking:
+        filter_complex = (
+            f"[1:a]volume={bgm_volume}[bgm];"
+            f"[bgm][0:a]sidechaincompress=threshold=0.02:ratio=4:attack=50:release=300[ducked];"
+            f"[0:a][ducked]amix=inputs=2:duration=first:dropout_transition=2,loudnorm[out]"
+        )
+    else:
+        filter_complex = (
+            f"[1:a]volume={bgm_volume}[bgm];"
+            f"[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2,loudnorm[out]"
+        )
 
     cmd = [
         "ffmpeg", "-y",
         "-i", voice_path,
         "-i", bgm_path,
-        "-filter_complex",
-        f"[1:a]volume={bgm_volume}[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2[out]",
+        "-filter_complex", filter_complex,
         "-map", "[out]",
         output_path,
     ]

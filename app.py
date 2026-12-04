@@ -22,9 +22,10 @@ from vn_voice.projects import ProjectManager
 from vn_voice.render_queue import RenderQueue
 from vn_voice.voice_cloning import VoiceCloningEngine
 
-app = FastAPI(title="VN Regional Voice Studio Pro", version="2.1.0")
-OUTPUT_DIR = "generated_audio"
-UPLOAD_DIR = "studio_uploads"
+app = FastAPI(title="VN Regional Voice Studio Pro", version="2.2.0")
+STUDIO_DATA_DIR = os.getenv("STUDIO_DATA_DIR", os.path.join(os.path.expanduser("~"), "VN_Voice_Studio_Data"))
+OUTPUT_DIR = os.path.join(STUDIO_DATA_DIR, "generated_audio")
+UPLOAD_DIR = os.path.join(STUDIO_DATA_DIR, "uploads")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
@@ -33,26 +34,32 @@ MAX_VIDEO_BYTES = 200 * 1024 * 1024  # 200 MB
 ALLOWED_AUDIO_EXTS = {".mp3", ".wav", ".ogg", ".m4a", ".flac"}
 ALLOWED_VIDEO_EXTS = {".mp4", ".mov", ".mkv"}
 
-pron_dict = PronunciationDictionary()
-project_mgr = ProjectManager()
+pron_dict = PronunciationDictionary(os.path.join(STUDIO_DATA_DIR, "pronunciation_dict.json"))
+project_mgr = ProjectManager(os.path.join(STUDIO_DATA_DIR, "studio.db"))
 ai_client = AIProviderClient()
 offline_ai = OfflineVoiceAI()
-render_queue = RenderQueue()
-clone_engine = VoiceCloningEngine()
+render_queue = RenderQueue(os.path.join(STUDIO_DATA_DIR, "studio.db"))
+clone_engine = VoiceCloningEngine(os.path.join(STUDIO_DATA_DIR, "voice_clones"))
 
 
 async def _save_validated_upload(file: UploadFile, allowed_exts: set, max_bytes: int, prefix: str) -> str:
+    import re
     ext = os.path.splitext(file.filename or "")[1].lower()
     if ext not in allowed_exts:
         raise HTTPException(status_code=400, detail=f"Định dạng không hỗ trợ: {ext}")
-    data = await file.read()
-    if len(data) > max_bytes:
-        raise HTTPException(status_code=413, detail=f"File vượt quá giới hạn {max_bytes // (1024*1024)}MB.")
+    safe_prefix = re.sub(r"[^a-zA-Z0-9_-]", "_", prefix)
     cleanup_old_files(UPLOAD_DIR, max_age_seconds=3600)
     cleanup_old_files(OUTPUT_DIR, max_age_seconds=3600)
-    path = os.path.join(UPLOAD_DIR, f"{prefix}_{uuid.uuid4().hex}{ext}")
+    path = os.path.join(UPLOAD_DIR, f"{safe_prefix}_{uuid.uuid4().hex}{ext}")
+    total_size = 0
     with open(path, "wb") as f:
-        f.write(data)
+        while chunk := await file.read(1024 * 1024):
+            total_size += len(chunk)
+            if total_size > max_bytes:
+                f.close()
+                os.remove(path)
+                raise HTTPException(status_code=413, detail=f"File vượt quá giới hạn {max_bytes // (1024*1024)}MB.")
+            f.write(chunk)
     return path
 
 
@@ -126,6 +133,8 @@ def list_voices():
 async def create_tts(req: TTSRequest):
     if not req.text.strip():
         raise HTTPException(status_code=400, detail="Văn bản không được để trống.")
+    if len(req.text) > 10000:
+        raise HTTPException(status_code=400, detail="Văn bản vượt quá giới hạn 10.000 ký tự.")
     try:
         style = ProsodyStyle(req.style)
     except ValueError:
@@ -254,16 +263,17 @@ async def create_dialogue(req: DialogueRequest):
 
 @app.post("/api/batch")
 async def batch_generate(req: BatchRequest):
-    async def _run():
+    async def _run(job_id: str):
         outputs = []
+        items = [t for t in req.items if t.strip()]
+        total = max(len(items), 1)
         synth = VietVoiceSynthesizer(voice_id=req.voice_id, style=ProsodyStyle(req.style))
-        for idx, text in enumerate(req.items):
-            if not text.strip():
-                continue
+        for idx, text in enumerate(items):
             fname = f"batch_{idx+1}_{uuid.uuid4().hex[:6]}.mp3"
             out_path = os.path.join(OUTPUT_DIR, fname)
             await synth.synthesize_async(pron_dict.apply(text), out_path)
             outputs.append({"index": idx + 1, "file": fname})
+            render_queue.update_progress(job_id, int(((idx + 1) / total) * 95))
         return {"count": len(outputs), "files": outputs}
 
     job_id = render_queue.enqueue("batch_tts", _run)

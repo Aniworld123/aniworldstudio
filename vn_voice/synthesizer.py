@@ -61,12 +61,15 @@ class VietVoiceSynthesizer:
         total_rate_offset = preset["rate_offset"] + age_preset["rate_offset"] + rate_offset
         total_pitch_offset = preset["pitch_offset"] + age_preset["pitch_offset"] + pitch_offset
 
-        audio_chunks = bytearray()
+        import uuid
+        from .audio_tools import concat_audio_ffmpeg
 
-        for lang, seg_text in segments:
+        temp_files = []
+        for idx, (lang, seg_text) in enumerate(segments):
             profile = self.vi_profile if lang == "vi" else self.en_profile
             rate = _adjust_percent(profile.default_rate, total_rate_offset)
             pitch = _adjust_hz(profile.default_pitch, total_pitch_offset)
+            seg_mp3 = f"{output_path}.seg_{idx}_{uuid.uuid4().hex[:6]}.mp3"
 
             try:
                 communicate = edge_tts.Communicate(
@@ -75,23 +78,23 @@ class VietVoiceSynthesizer:
                     rate=rate,
                     pitch=pitch,
                 )
-                async for chunk in communicate.stream():
-                    if chunk["type"] == "audio":
-                        audio_chunks.extend(chunk["data"])
+                await communicate.save(seg_mp3)
+                temp_files.append(seg_mp3)
             except Exception:
-                # Offline fallback: dùng pyttsx3 / hệ điều hành khi mất mạng
+                # Offline fallback: dùng pyttsx3 -> WAV -> chuẩn hóa qua FFmpeg
                 import pyttsx3
                 engine = pyttsx3.init()
-                tmp_wav = output_path + ".offline.wav"
+                tmp_wav = f"{output_path}.offline_{idx}.wav"
                 engine.save_to_file(seg_text, tmp_wav)
                 engine.runAndWait()
                 if os.path.exists(tmp_wav):
-                    with open(tmp_wav, "rb") as f:
-                        audio_chunks.extend(f.read())
-                    os.remove(tmp_wav)
+                    temp_files.append(tmp_wav)
 
-        with open(output_path, "wb") as f:
-            f.write(audio_chunks)
+        if temp_files:
+            concat_audio_ffmpeg(temp_files, output_path)
+            for tf in temp_files:
+                if os.path.exists(tf):
+                    os.remove(tf)
 
         return output_path
 

@@ -1,42 +1,90 @@
 import asyncio
+import json
+import os
+import sqlite3
+import time
 import uuid
 from typing import Any, Callable, Coroutine, Dict
 
 
 class RenderQueue:
-    """Hàng đợi render nền (Background Render Queue) theo dõi tiến độ & trạng thái."""
+    """Hàng đợi render nền lưu trữ SQLite, giới hạn đồng thời & cập nhật tiến độ thực tế."""
 
-    def __init__(self):
-        self.jobs: Dict[str, Dict[str, Any]] = {}
+    def __init__(self, db_path: str = os.path.join("studio_data", "studio.db"), max_concurrent: int = 2):
+        self.db_path = db_path
+        os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
+        self.semaphore = asyncio.Semaphore(max_concurrent)
+        self._init_db()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init_db(self):
+        with self._connect() as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS render_jobs (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    progress INTEGER NOT NULL,
+                    result TEXT,
+                    error TEXT,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
 
     def create_job(self, name: str) -> str:
         job_id = uuid.uuid4().hex[:10]
-        self.jobs[job_id] = {
-            "id": job_id,
-            "name": name,
-            "status": "pending",
-            "progress": 0,
-            "result": None,
-            "error": None,
-        }
+        now = time.strftime("%Y-%m-%d %H:%M:%S")
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO render_jobs (id, name, status, progress, updated_at) VALUES (?, ?, 'pending', 0, ?)",
+                (job_id, name, now),
+            )
         return job_id
 
-    async def run_job(self, job_id: str, coro_fn: Callable[[], Coroutine[Any, Any, Any]]):
-        self.jobs[job_id]["status"] = "running"
-        self.jobs[job_id]["progress"] = 25
-        try:
-            result = await coro_fn()
-            self.jobs[job_id]["status"] = "completed"
-            self.jobs[job_id]["progress"] = 100
-            self.jobs[job_id]["result"] = result
-        except Exception as e:
-            self.jobs[job_id]["status"] = "failed"
-            self.jobs[job_id]["error"] = str(e)
+    def update_progress(self, job_id: str, progress: int, status: str = "running"):
+        now = time.strftime("%Y-%m-%d %H:%M:%S")
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE render_jobs SET progress = ?, status = ?, updated_at = ? WHERE id = ?",
+                (progress, status, now, job_id),
+            )
 
-    def enqueue(self, name: str, coro_fn: Callable[[], Coroutine[Any, Any, Any]]) -> str:
+    async def run_job(self, job_id: str, coro_fn: Callable[[str], Coroutine[Any, Any, Any]]):
+        async with self.semaphore:
+            self.update_progress(job_id, 5, "running")
+            try:
+                result = await coro_fn(job_id)
+                now = time.strftime("%Y-%m-%d %H:%M:%S")
+                with self._connect() as conn:
+                    conn.execute(
+                        "UPDATE render_jobs SET status = 'completed', progress = 100, result = ?, updated_at = ? WHERE id = ?",
+                        (json.dumps(result, ensure_ascii=False), now, job_id),
+                    )
+            except Exception as e:
+                now = time.strftime("%Y-%m-%d %H:%M:%S")
+                with self._connect() as conn:
+                    conn.execute(
+                        "UPDATE render_jobs SET status = 'failed', error = ?, updated_at = ? WHERE id = ?",
+                        (str(e), now, job_id),
+                    )
+
+    def enqueue(self, name: str, coro_fn: Callable[[str], Coroutine[Any, Any, Any]]) -> str:
         job_id = self.create_job(name)
         asyncio.create_task(self.run_job(job_id, coro_fn))
         return job_id
 
     def get_job(self, job_id: str) -> Dict[str, Any]:
-        return self.jobs.get(job_id, {"error": "Job không tồn tại"})
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM render_jobs WHERE id = ?", (job_id,)).fetchone()
+            if not row:
+                return {"error": "Job không tồn tại"}
+            d = dict(row)
+            if d.get("result"):
+                d["result"] = json.loads(d["result"])
+            return d

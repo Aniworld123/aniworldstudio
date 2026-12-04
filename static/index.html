@@ -618,7 +618,19 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
     async function runBatch() {
       const items = batch_items.value.split('\n').filter(Boolean);
       const res = await (await fetch('/api/batch', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ items }) })).json();
-      batch_result.innerText = `Đã tạo xong ${res.count} file audio trong thư mục generated_audio/`;
+      batch_result.innerText = `Đang xử lý Job ${res.job_id} (0%)...`;
+      const timer = setInterval(async () => {
+        const job = await (await fetch('/api/jobs/' + res.job_id)).json();
+        if (job.status === 'completed') {
+          clearInterval(timer);
+          batch_result.innerText = `Hoàn tất 100%! Đã tạo ${job.result.count} file audio.`;
+        } else if (job.status === 'failed') {
+          clearInterval(timer);
+          batch_result.innerText = `Lỗi: ${job.error}`;
+        } else {
+          batch_result.innerText = `Đang xử lý Job ${res.job_id} (${job.progress || 0}%)...`;
+        }
+      }, 1000);
     }
 
     async function loadProjects() {

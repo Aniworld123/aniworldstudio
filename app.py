@@ -375,11 +375,13 @@ async def audio_mix(
     bgm_file: UploadFile = File(...),
     bgm_volume: float = Form(0.2),
     ducking: bool = Form(True),
+    preset: str = Form("podcast"),
 ):
     v_path = await _save_validated_upload(voice_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, "mix_v")
     b_path = await _save_validated_upload(bgm_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, "mix_b")
     out_path = os.path.join(OUTPUT_DIR, f"mixed_{uuid.uuid4().hex}.mp3")
-    mix_voice_with_bgm(v_path, b_path, out_path, bgm_volume=bgm_volume, ducking=ducking)
+    eff_vol = bgm_volume * (1.2 if preset == "tvc" else 1.0)
+    mix_voice_with_bgm(v_path, b_path, out_path, bgm_volume=eff_vol, ducking=ducking)
     return FileResponse(out_path, media_type="audio/mpeg", filename="mixed_output.mp3")
 
 

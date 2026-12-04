@@ -663,6 +663,7 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       fd.append('bgm_file', mix_bgm.files[0]);
       fd.append('bgm_volume', mix_vol.value);
       fd.append('ducking', mix_ducking.checked);
+      fd.append('preset', mix_preset.value);
       const res = await fetch('/api/audio/mix', { method:'POST', body: fd });
       if (!res.ok) return alert(await res.text());
       mix_player.src = URL.createObjectURL(await res.blob());

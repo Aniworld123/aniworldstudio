@@ -67,8 +67,8 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.1.0
-          name: VN Regional Voice Studio Pro v2.1.0
+          tag_name: v2.6.0
+          name: VN Regional Voice Studio Pro v2.6.0
           files: |
             release_assets/VN_Voice_Studio.exe
             release_assets/VN_Voice_Studio-macOS.zip

@@ -142,3 +142,26 @@ def test_logout_revokes_existing_token(tenant_client):
     assert rejected.status_code == 401
     bob_still_works = client.get("/api/auth/me", headers=auth(tokens["bob"]))
     assert bob_still_works.status_code == 200
+
+
+def test_all_registered_api_routes_are_behind_auth_middleware(tenant_client):
+    client, _, _ = tenant_client
+    public = {
+        "/api/auth/register",
+        "/api/auth/login",
+        "/api/auth/bootstrap-admin",
+    }
+    checked = set()
+    for route in studio.app.routes:
+        path = getattr(route, "path", "")
+        if not path.startswith("/api/") or path in public:
+            continue
+        for method in getattr(route, "methods", set()) - {"HEAD", "OPTIONS"}:
+            test_path = path
+            for parameter in ("filename", "job_id", "word"):
+                test_path = test_path.replace("{" + parameter + "}", "tenant-test")
+            checked.add((method, test_path))
+    assert checked
+    for method, path in checked:
+        response = client.request(method, path)
+        assert response.status_code == 401, (method, path, response.status_code, response.text)

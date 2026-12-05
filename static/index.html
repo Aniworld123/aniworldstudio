@@ -918,6 +918,14 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       if (gAnimId) cancelAnimationFrame(gAnimId);
       container.innerHTML = '';
 
+      if (type === 'monopoly') {
+        game_title.innerText = '🎲 Cờ Tỷ Phú 3D (Aniworld Edition)';
+        game_hud.innerText = 'Đang chạy phiên bản Cờ Tỷ Phú 3D đầy đủ';
+        game_action_btn.style.display = 'none';
+        container.innerHTML = '<iframe src="/static/monopoly3d/index.html" style="width:100%;height:100%;border:none;border-radius:12px;"></iframe>';
+        return;
+      }
+
       gScene = new THREE.Scene();
       gScene.background = new THREE.Color(0x050814);
       gScene.fog = new THREE.FogExp2(0x050814, 0.016);

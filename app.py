@@ -560,6 +560,8 @@ class MusicRequest(BaseModel):
 async def compose_music(req: MusicRequest, user=Depends(_current_user)):
     if not req.lyrics.strip():
         raise HTTPException(status_code=400, detail="Vui lòng nhập lời bài hát.")
+    _consume_quota(user, "ai_requests", 1)
+    _consume_quota(user, "tts_characters", len(req.lyrics))
     arrangement = f"Thể loại: {req.genre.upper()} | Tâm trạng: {req.mood}\n"
     fosta_key = os.getenv("FOSTA_API_KEY", "").strip()
     fosta_url = os.getenv("FOSTA_API_URL", "https://codex.fosta.app/v1").strip().rstrip("/")

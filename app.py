@@ -132,7 +132,7 @@ def _current_user(authorization: Optional[str] = Header(default=None)):
         ).fetchone()
     if not row or row["is_locked"] or int(payload.get("ver", -1)) != int(row["token_version"]):
         raise HTTPException(status_code=401, detail="Tài khoản không tồn tại hoặc đã bị khóa.")
-    return {"username": row["username"], "role": row["role"], "plan": row["plan"] or "free"}
+    return {"username": row["username"], "role": row["role"]}
 
 
 def _require_admin(user=Depends(_current_user)):

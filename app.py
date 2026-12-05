@@ -120,7 +120,7 @@ def _current_user(authorization: Optional[str] = Header(default=None)):
     except Exception:
         raise HTTPException(status_code=401, detail="Phiên đăng nhập không hợp lệ hoặc đã hết hạn.")
     with _db_connect() as conn:
-        _ensure_user_schema(conn)
+        _ensure_tenant_schema(conn)
         row = conn.execute(
             "SELECT username, role, COALESCE(is_locked, 0) AS is_locked FROM users WHERE username = ?",
             (username,),
@@ -152,7 +152,6 @@ MAX_VIDEO_BYTES = 200 * 1024 * 1024  # 200 MB
 ALLOWED_AUDIO_EXTS = {".mp3", ".wav", ".ogg", ".m4a", ".flac"}
 ALLOWED_VIDEO_EXTS = {".mp4", ".mov", ".mkv"}
 
-pron_dict = PronunciationDictionary(os.path.join(STUDIO_DATA_DIR, "pronunciation_dict.json"))
 project_mgr = ProjectManager(os.path.join(STUDIO_DATA_DIR, "studio.db"))
 ai_client = AIProviderClient()
 offline_ai = OfflineVoiceAI()
@@ -337,12 +336,16 @@ async def create_tts(req: TTSRequest, user=Depends(_current_user)):
     db_path = os.path.join(STUDIO_DATA_DIR, "studio.db")
     with sqlite3.connect(db_path) as conn:
         conn.execute(
-            "CREATE TABLE IF NOT EXISTS render_history (id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT NOT NULL, voice_id TEXT NOT NULL, text_preview TEXT NOT NULL, created_at TEXT NOT NULL)"
+            "CREATE TABLE IF NOT EXISTS render_history (id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT NOT NULL, voice_id TEXT NOT NULL, text_preview TEXT NOT NULL, created_at TEXT NOT NULL, owner_id TEXT)"
         )
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(render_history)")}
+        if "owner_id" not in columns:
+            conn.execute("ALTER TABLE render_history ADD COLUMN owner_id TEXT")
         conn.execute(
-            "INSERT INTO render_history (filename, voice_id, text_preview, created_at) VALUES (?, ?, ?, ?)",
-            (os.path.basename(final_path), req.voice_id, req.text[:60], time.strftime("%Y-%m-%d %H:%M:%S")),
+            "INSERT INTO render_history (filename, voice_id, text_preview, created_at, owner_id) VALUES (?, ?, ?, ?, ?)",
+            (os.path.basename(final_path), req.voice_id, req.text[:60], time.strftime("%Y-%m-%d %H:%M:%S"), user["username"]),
         )
+    _register_asset(final_path, user, "audio")
     return FileResponse(final_path, media_type=media_type, filename=f"voice_output.{req.export_format}")
 
 
@@ -381,6 +384,7 @@ async def auto_produce(req: AIRequest, user=Depends(_current_user)):
         )
         cur_t = e_t
 
+    _register_asset(out_mp3, user, "audio")
     return {
         "script": script,
         "audio_file": os.path.basename(out_mp3),
@@ -543,6 +547,7 @@ async def compose_music(req: MusicRequest, user=Depends(_current_user)):
     except Exception as e:
         arrangement += f"\n\n(Lưu ý âm thanh: {e})"
 
+    _register_asset(out_mp3, user, "audio")
     return {
         "arrangement": arrangement,
         "audio_file": os.path.basename(out_mp3),
@@ -628,17 +633,23 @@ def get_render_history(user=Depends(_current_user)):
             )
             """
         )
-        rows = conn.execute("SELECT * FROM render_history ORDER BY id DESC LIMIT 30").fetchall()
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(render_history)")}
+        if "owner_id" not in columns:
+            conn.execute("ALTER TABLE render_history ADD COLUMN owner_id TEXT")
+        rows = conn.execute("SELECT * FROM render_history WHERE owner_id = ? ORDER BY id DESC LIMIT 30", (user["username"],)).fetchall()
         return [dict(r) for r in rows]
+
+
+@app.get("/api/assets/{filename}")
+def download_owned_asset(filename: str, user=Depends(_current_user)):
+    path, media_type = _owned_asset_path(filename, user)
+    return FileResponse(path, media_type=media_type, filename=os.path.basename(path))
 
 
 @app.get("/api/history/file/{filename}")
 def download_history_file(filename: str, user=Depends(_current_user)):
-    safe_name = os.path.basename(filename)
-    path = os.path.join(OUTPUT_DIR, safe_name)
-    if not os.path.exists(path):
-        raise HTTPException(status_code=404, detail="File đã hết hạn hoặc bị xóa.")
-    return FileResponse(path, filename=safe_name)
+    path, media_type = _owned_asset_path(filename, user)
+    return FileResponse(path, filename=os.path.basename(path))
 
 
 @app.post("/api/ai/generate")
@@ -667,29 +678,34 @@ async def ai_generate(req: AIRequest, user=Depends(_current_user)):
 
 @app.get("/api/dictionary")
 def get_dictionary(user=Depends(_current_user)):
-    return pron_dict.entries
+    return _user_pron_dict(user).entries
 
 
 @app.post("/api/dictionary")
 def add_dictionary(entry: DictEntry, user=Depends(_current_user)):
-    pron_dict.add_or_update(entry.word, entry.pronunciation)
-    return pron_dict.entries
+    dictionary = _user_pron_dict(user)
+    dictionary.add_or_update(entry.word, entry.pronunciation)
+    return dictionary.entries
 
 
 @app.delete("/api/dictionary/{word}")
 def delete_dictionary(word: str, user=Depends(_current_user)):
-    pron_dict.delete(word)
-    return pron_dict.entries
+    dictionary = _user_pron_dict(user)
+    dictionary.delete(word)
+    return dictionary.entries
 
 
 @app.get("/api/projects")
 def list_projects(user=Depends(_current_user)):
-    return project_mgr.list_projects()
+    return project_mgr.list_projects(user["username"])
 
 
 @app.post("/api/projects")
 def save_project(req: ProjectSaveRequest, user=Depends(_current_user)):
-    return project_mgr.save_version(req.project_id, req.name, req.payload)
+    try:
+        return project_mgr.save_version(req.project_id, req.name, req.payload, user["username"])
+    except PermissionError:
+        raise HTTPException(status_code=404, detail="Không tìm thấy dự án hoặc bạn không có quyền truy cập.")
 
 
 @app.get("/api/ai/status")
@@ -700,7 +716,10 @@ def ai_status(user=Depends(_current_user)):
 
 @app.get("/api/jobs/{job_id}")
 def get_job_status(job_id: str, user=Depends(_current_user)):
-    return render_queue.get_job(job_id)
+    job = render_queue.get_job(job_id, user["username"])
+    if job is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tác vụ hoặc bạn không có quyền truy cập.")
+    return job
 
 
 @app.post("/api/dialogue")
@@ -723,6 +742,7 @@ async def create_dialogue(req: DialogueRequest, user=Depends(_current_user)):
     for p in temp_parts:
         if os.path.exists(p):
             os.remove(p)
+    _register_asset(out_path, user, "audio")
     return FileResponse(out_path, media_type="audio/mpeg", filename="dialogue.mp3")
 
 
@@ -737,11 +757,12 @@ async def batch_generate(req: BatchRequest, user=Depends(_current_user)):
             fname = f"batch_{idx+1}_{uuid.uuid4().hex[:6]}.mp3"
             out_path = os.path.join(OUTPUT_DIR, fname)
             await synth.synthesize_async(_user_pron_dict(user).apply(text), out_path)
+            _register_asset(out_path, user, "audio")
             outputs.append({"index": idx + 1, "file": fname})
             render_queue.update_progress(job_id, int(((idx + 1) / total) * 95))
         return {"count": len(outputs), "files": outputs}
 
-    job_id = render_queue.enqueue("batch_tts", _run)
+    job_id = render_queue.enqueue("batch_tts", _run, owner_id=user["username"])
     return {"job_id": job_id, "status": "queued"}
 
 
@@ -759,6 +780,7 @@ async def audio_edit(
     out_path = os.path.join(OUTPUT_DIR, f"edited_{uuid.uuid4().hex}.{ext}")
     convert_audio_format(in_path, out_path, volume_db=volume_db, fade_in=fade_in, fade_out=fade_out)
     media_type = "audio/wav" if ext == "wav" else "audio/mpeg"
+    _register_asset(out_path, user, "audio")
     return FileResponse(out_path, media_type=media_type, filename=f"edited_audio.{ext}")
 
 
@@ -770,14 +792,17 @@ async def upload_voice_clone(
 ):
     import shutil
     in_path = await _save_validated_upload(sample_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, f"clone_{name}")
-    dest_path = os.path.join(clone_engine.clone_dir, os.path.basename(in_path))
+    user_clone_dir = os.path.join(STUDIO_DATA_DIR, "users", user["username"], "voice_clones")
+    os.makedirs(user_clone_dir, exist_ok=True)
+    dest_path = os.path.join(user_clone_dir, os.path.basename(in_path))
     shutil.move(in_path, dest_path)
-    return await clone_engine.create_clone(name=name, sample_path=dest_path)
+    return await VoiceCloningEngine(user_clone_dir).create_clone(name=name, sample_path=dest_path)
 
 
 @app.get("/api/voice-clone")
 def list_voice_clones(user=Depends(_current_user)):
-    return clone_engine.list_clones()
+    user_clone_dir = os.path.join(STUDIO_DATA_DIR, "users", user["username"], "voice_clones")
+    return VoiceCloningEngine(user_clone_dir).list_clones()
 
 
 @app.post("/api/audio/mix")
@@ -794,6 +819,7 @@ async def audio_mix(
     out_path = os.path.join(OUTPUT_DIR, f"mixed_{uuid.uuid4().hex}.mp3")
     eff_vol = bgm_volume * (1.2 if preset == "tvc" else 1.0)
     mix_voice_with_bgm(v_path, b_path, out_path, bgm_volume=eff_vol, ducking=ducking)
+    _register_asset(out_path, user, "audio")
     return FileResponse(out_path, media_type="audio/mpeg", filename="mixed_output.mp3")
 
 
@@ -807,6 +833,7 @@ async def video_sync(
     aud_path = await _save_validated_upload(audio_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, "vs_aud")
     out_path = os.path.join(OUTPUT_DIR, f"synced_{uuid.uuid4().hex}.mp4")
     sync_audio_to_video(vid_path, aud_path, out_path)
+    _register_asset(out_path, user, "video")
     return FileResponse(out_path, media_type="video/mp4", filename="synced_video.mp4")
 
 

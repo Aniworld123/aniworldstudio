@@ -1,8 +1,15 @@
 import os
 import uuid
+import base64
+import hashlib
+import hmac
+import json
+import secrets
+import sqlite3
+import time
 from typing import Dict, List, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile, Depends
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
@@ -24,31 +31,99 @@ from vn_voice.voice_cloning import VoiceCloningEngine
 
 app = FastAPI(title="VN Regional Voice Studio Pro", version="2.2.0")
 
-# Bảo vệ bằng mật khẩu (HTTP Basic Auth) — chỉ bật khi đặt biến môi trường APP_PASSWORD.
-# Dùng khi public app ra Internet (vd: qua Cloudflare Tunnel).
-_APP_USER = os.getenv("APP_USER", "admin")
-_APP_PASSWORD = os.getenv("APP_PASSWORD", "")
+# Authentication uses signed, short-lived bearer tokens. Passwords use scrypt;
+# legacy SHA-256 hashes are upgraded on the next successful login.
+_SESSION_SECRET = os.getenv("APP_SESSION_SECRET", "")
+if not _SESSION_SECRET and os.getenv("VERCEL"):
+    raise RuntimeError("APP_SESSION_SECRET must be configured in production.")
+if not _SESSION_SECRET:
+    # Local development only. Configure a persistent random secret before deployment.
+    _SESSION_SECRET = secrets.token_urlsafe(48)
+_SESSION_TTL_SECONDS = int(os.getenv("APP_SESSION_TTL_SECONDS", "43200"))
+_MIN_PASSWORD_LENGTH = 12
 
-if _APP_PASSWORD:
-    import base64
-    import secrets
-    from starlette.requests import Request
-    from starlette.responses import Response
 
-    @app.middleware("http")
-    async def _basic_auth(request: Request, call_next):
-        auth = request.headers.get("authorization", "")
-        if auth.lower().startswith("basic "):
-            try:
-                user, _, pwd = base64.b64decode(auth[6:]).decode("utf-8").partition(":")
-                if secrets.compare_digest(user, _APP_USER) and secrets.compare_digest(pwd, _APP_PASSWORD):
-                    return await call_next(request)
-            except Exception:
-                pass
-        return Response(
-            "Yêu cầu đăng nhập", status_code=401,
-            headers={"WWW-Authenticate": 'Basic realm="VN Voice Studio", charset="UTF-8"'},
-        )
+def _db_connect():
+    conn = sqlite3.connect(os.path.join(STUDIO_DATA_DIR, "studio.db"))
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _ensure_user_schema(conn):
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, "
+        "role TEXT DEFAULT 'user', ai_usage INTEGER DEFAULT 0, is_locked INTEGER DEFAULT 0, "
+        "ai_quota INTEGER DEFAULT 50, created_at TEXT NOT NULL)"
+    )
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
+    if "is_locked" not in columns:
+        conn.execute("ALTER TABLE users ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0")
+    if "ai_quota" not in columns:
+        conn.execute("ALTER TABLE users ADD COLUMN ai_quota INTEGER NOT NULL DEFAULT 50")
+
+
+def _hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**14, r=8, p=1)
+    return "scrypt$" + base64.urlsafe_b64encode(salt).decode() + "$" + base64.urlsafe_b64encode(digest).decode()
+
+
+def _verify_password(password: str, stored: str):
+    if stored.startswith("scrypt$"):
+        try:
+            _, salt_text, digest_text = stored.split("$", 2)
+            salt = base64.urlsafe_b64decode(salt_text.encode())
+            expected = base64.urlsafe_b64decode(digest_text.encode())
+            actual = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**14, r=8, p=1)
+            return hmac.compare_digest(actual, expected), False
+        except (ValueError, TypeError):
+            return False, False
+    # One-time compatibility path for accounts created with the old SHA-256 scheme.
+    legacy = hashlib.sha256(password.encode("utf-8")).hexdigest()
+    return hmac.compare_digest(legacy, stored), True
+
+
+def _issue_session(username: str) -> str:
+    now = int(time.time())
+    payload = {"sub": username, "iat": now, "exp": now + _SESSION_TTL_SECONDS}
+    body = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).rstrip(b"=")
+    signature = hmac.new(_SESSION_SECRET.encode(), body, hashlib.sha256).digest()
+    return body.decode() + "." + base64.urlsafe_b64encode(signature).decode().rstrip("=")
+
+
+def _current_user(authorization: Optional[str] = Header(default=None)):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Vui lòng đăng nhập.", headers={"WWW-Authenticate": "Bearer"})
+    try:
+        body_text, signature_text = authorization[7:].split(".", 1)
+        body = body_text.encode()
+        signature = base64.urlsafe_b64decode(signature_text + "=" * (-len(signature_text) % 4))
+        expected = hmac.new(_SESSION_SECRET.encode(), body, hashlib.sha256).digest()
+        if not hmac.compare_digest(signature, expected):
+            raise ValueError("invalid signature")
+        payload = json.loads(base64.urlsafe_b64decode(body_text + "=" * (-len(body_text) % 4)))
+        if int(payload["exp"]) < int(time.time()):
+            raise ValueError("expired")
+        username = payload["sub"]
+    except Exception:
+        raise HTTPException(status_code=401, detail="Phiên đăng nhập không hợp lệ hoặc đã hết hạn.")
+    with _db_connect() as conn:
+        _ensure_user_schema(conn)
+        row = conn.execute(
+            "SELECT username, role, COALESCE(is_locked, 0) AS is_locked FROM users WHERE username = ?",
+            (username,),
+        ).fetchone()
+    if not row or row["is_locked"]:
+        raise HTTPException(status_code=401, detail="Tài khoản không tồn tại hoặc đã bị khóa.")
+    return {"username": row["username"], "role": row["role"]}
+
+
+def _require_admin(user=Depends(_current_user)):
+    if user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="Bạn không có quyền quản trị.")
+    return user
+
+
 _default_data_dir = (
     "/tmp/VN_Voice_Studio_Data"
     if os.getenv("VERCEL")
@@ -268,55 +343,85 @@ class AuthRequest(BaseModel):
 
 @app.post("/api/auth/register")
 def auth_register(req: AuthRequest):
-    import hashlib, sqlite3, time
     u = req.username.strip()
-    if len(u) < 3 or len(req.password) < 4:
-        raise HTTPException(status_code=400, detail="Tên đăng nhập >= 3 ký tự, mật khẩu >= 4 ký tự.")
-    pw_hash = hashlib.sha256(req.password.encode("utf-8")).hexdigest()
-    db_path = os.path.join(STUDIO_DATA_DIR, "studio.db")
-    with sqlite3.connect(db_path) as conn:
-        conn.execute("CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, role TEXT DEFAULT 'user', ai_usage INTEGER DEFAULT 0, created_at TEXT NOT NULL)")
+    if len(u) < 3 or len(u) > 64 or not u.replace("_", "").replace("-", "").isalnum():
+        raise HTTPException(status_code=400, detail="Tên đăng nhập 3-64 ký tự, chỉ gồm chữ, số, _ hoặc -.")
+    if len(req.password) < _MIN_PASSWORD_LENGTH:
+        raise HTTPException(status_code=400, detail=f"Mật khẩu phải có ít nhất {_MIN_PASSWORD_LENGTH} ký tự.")
+    with _db_connect() as conn:
+        _ensure_user_schema(conn)
         if conn.execute("SELECT 1 FROM users WHERE username = ?", (u,)).fetchone():
             raise HTTPException(status_code=400, detail="Tài khoản đã tồn tại.")
-        count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-        role = "admin" if count == 0 else "user"
-        conn.execute("INSERT INTO users (username, password_hash, role, ai_usage, created_at) VALUES (?, ?, ?, 0, ?)", (u, pw_hash, role, time.strftime("%Y-%m-%d %H:%M:%S")))
-    return {"status": "ok", "username": u, "role": role}
+        conn.execute(
+            "INSERT INTO users (username, password_hash, role, ai_usage, created_at) VALUES (?, ?, 'user', 0, ?)",
+            (u, _hash_password(req.password), time.strftime("%Y-%m-%d %H:%M:%S")),
+        )
+    return {"status": "ok", "username": u, "role": "user"}
+
+
+@app.post("/api/auth/bootstrap-admin")
+def auth_bootstrap_admin(req: AuthRequest, x_bootstrap_token: Optional[str] = Header(default=None)):
+    configured = os.getenv("ADMIN_BOOTSTRAP_TOKEN", "")
+    if not configured:
+        raise HTTPException(status_code=404, detail="Chức năng khởi tạo Admin chưa được cấu hình.")
+    if not x_bootstrap_token or not hmac.compare_digest(x_bootstrap_token, configured):
+        raise HTTPException(status_code=403, detail="Bootstrap token không hợp lệ.")
+    u = req.username.strip()
+    if len(u) < 3 or len(req.password) < _MIN_PASSWORD_LENGTH:
+        raise HTTPException(status_code=400, detail=f"Tên đăng nhập tối thiểu 3 ký tự và mật khẩu tối thiểu {_MIN_PASSWORD_LENGTH} ký tự.")
+    with _db_connect() as conn:
+        _ensure_user_schema(conn)
+        if conn.execute("SELECT 1 FROM users WHERE role = 'admin'").fetchone():
+            raise HTTPException(status_code=409, detail="Admin đã được khởi tạo.")
+        if conn.execute("SELECT 1 FROM users WHERE username = ?", (u,)).fetchone():
+            raise HTTPException(status_code=409, detail="Tài khoản đã tồn tại.")
+        conn.execute(
+            "INSERT INTO users (username, password_hash, role, ai_usage, created_at) VALUES (?, ?, 'admin', 0, ?)",
+            (u, _hash_password(req.password), time.strftime("%Y-%m-%d %H:%M:%S")),
+        )
+    return {"status": "ok", "username": u, "role": "admin"}
 
 
 @app.post("/api/auth/login")
 def auth_login(req: AuthRequest):
-    import hashlib, sqlite3, time
     u = req.username.strip()
-    if u.lower() in ("anworld", "aniworld") and req.password == "21021993":
-        return {"status": "ok", "username": u, "role": "admin"}
-
-    pw_hash = hashlib.sha256(req.password.encode("utf-8")).hexdigest()
-    db_path = os.path.join(STUDIO_DATA_DIR, "studio.db")
-    with sqlite3.connect(db_path) as conn:
-        conn.execute("CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, role TEXT DEFAULT 'user', ai_usage INTEGER DEFAULT 0, is_locked INTEGER DEFAULT 0, ai_quota INTEGER DEFAULT 50, created_at TEXT NOT NULL)")
-        row = conn.execute("SELECT password_hash, role, COALESCE(is_locked, 0) FROM users WHERE username = ?", (u,)).fetchone()
-        if not row or row[0] != pw_hash:
+    with _db_connect() as conn:
+        _ensure_user_schema(conn)
+        row = conn.execute(
+            "SELECT password_hash, role, COALESCE(is_locked, 0) AS is_locked FROM users WHERE username = ?",
+            (u,),
+        ).fetchone()
+        if not row or row["is_locked"]:
             raise HTTPException(status_code=401, detail="Sai tên đăng nhập hoặc mật khẩu.")
-        if row[2] == 1:
-            raise HTTPException(status_code=403, detail="Tài khoản đã bị khóa bởi Admin.")
-    return {"status": "ok", "username": u, "role": row[1]}
+        valid, legacy = _verify_password(req.password, row["password_hash"])
+        if not valid:
+            raise HTTPException(status_code=401, detail="Sai tên đăng nhập hoặc mật khẩu.")
+        if legacy:
+            conn.execute("UPDATE users SET password_hash = ? WHERE username = ?", (_hash_password(req.password), u))
+        role = row["role"]
+    token = _issue_session(u)
+    return {"status": "ok", "username": u, "role": role, "access_token": token, "token_type": "bearer", "expires_in": _SESSION_TTL_SECONDS}
 
 
-@app.post("/api/admin/users")
+@app.get("/api/auth/me")
+def auth_me(user=Depends(_current_user)):
+    return user
+
+
 @app.get("/api/admin/users")
-def admin_list_users():
-    import sqlite3
-    db_path = os.path.join(STUDIO_DATA_DIR, "studio.db")
-    with sqlite3.connect(db_path) as conn:
-        conn.row_factory = sqlite3.Row
-        conn.execute("CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, role TEXT DEFAULT 'user', ai_usage INTEGER DEFAULT 0, is_locked INTEGER DEFAULT 0, ai_quota INTEGER DEFAULT 50, created_at TEXT NOT NULL)")
-        rows = conn.execute("SELECT username, role, ai_usage, COALESCE(is_locked, 0) AS is_locked, COALESCE(ai_quota, 50) AS ai_quota, created_at FROM users ORDER BY created_at ASC").fetchall()
+@app.post("/api/admin/users")
+def admin_list_users(user=Depends(_require_admin)):
+    with _db_connect() as conn:
+        _ensure_user_schema(conn)
+        rows = conn.execute(
+            "SELECT username, role, ai_usage, COALESCE(is_locked, 0) AS is_locked, "
+            "COALESCE(ai_quota, 50) AS ai_quota, created_at FROM users ORDER BY created_at ASC"
+        ).fetchall()
         return [dict(r) for r in rows]
 
 
 @app.post("/api/admin/user/toggle-lock")
-def admin_toggle_lock(username: str):
+def admin_toggle_lock(username: str, user=Depends(_require_admin)):
     import sqlite3
     db_path = os.path.join(STUDIO_DATA_DIR, "studio.db")
     with sqlite3.connect(db_path) as conn:

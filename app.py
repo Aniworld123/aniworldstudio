@@ -142,13 +142,13 @@ class BatchRequest(BaseModel):
     style: str = "natural"
 
 
-@app.get("/", response_class=HTMLResponse)
-@app.get("/app.py", response_class=HTMLResponse)
 @app.get("/monopoly3d")
 def monopoly3d_page():
-    return FileResponse(os.path.join(BASE_DIR, "static", "monopoly3d", "index.html"))
+    return FileResponse(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "monopoly3d", "index.html"))
 
 
+@app.get("/", response_class=HTMLResponse)
+@app.get("/app.py", response_class=HTMLResponse)
 def index():
     import sys
     base_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))

@@ -14,6 +14,7 @@ env/
 *.wav
 *.ogg
 .DS_Store
-
 run_fosta.ps1
-.env
+node_modules/
+.wrangler/
+.dev.vars

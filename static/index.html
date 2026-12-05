@@ -197,6 +197,7 @@
         <p style="margin:0;color:var(--muted);font-size:0.9rem;">Không gian trò chuyện AI đa model thông minh, nhanh chóng.</p>
       </div>
     </div>
+    <button id="launcher_admin_btn" onclick="enterStudio('admin_panel')" style="display:none;margin-top:1.5rem;padding:0.7rem 1.4rem;border-radius:10px;border:1px solid var(--accent2);background:#fff;color:var(--accent2);font-weight:700;cursor:pointer;">🛡️ Mở Giao Diện Quản Trị Admin</button>
   </div>
 
   <button class="menu-toggle" onclick="document.querySelector('.sidebar').classList.toggle('open')">☰ Menu</button>
@@ -665,14 +666,20 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       if (!res.ok) { auth_msg.innerText = data.detail || 'Lỗi xác thực'; return; }
       localStorage.setItem('aniworld_user', data.username);
       localStorage.setItem('aniworld_role', data.role || 'user');
-      if (data.role === 'admin') nav_admin_btn.style.display = 'block';
+      if (data.role === 'admin') {
+        nav_admin_btn.style.display = 'block';
+        launcher_admin_btn.style.display = 'inline-block';
+      }
       auth_gate.style.display = 'none';
     }
 
     if (localStorage.getItem('aniworld_user')) {
       document.addEventListener('DOMContentLoaded', () => {
         auth_gate.style.display = 'none';
-        if (localStorage.getItem('aniworld_role') === 'admin') nav_admin_btn.style.display = 'block';
+        if (localStorage.getItem('aniworld_role') === 'admin') {
+          nav_admin_btn.style.display = 'block';
+          launcher_admin_btn.style.display = 'inline-block';
+        }
       });
     }
 

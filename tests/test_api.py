@@ -30,11 +30,12 @@ def test_list_voices():
 
 
 def test_dictionary_crud():
-    res = client.post("/api/dictionary", json={"word": "TEST_API", "pronunciation": "Tét Ây Pi Ai"}, headers=auth_headers())
+    headers = auth_headers()
+    res = client.post("/api/dictionary", json={"word": "TEST_API", "pronunciation": "Tét Ây Pi Ai"}, headers=headers)
     assert res.status_code == 200
     assert "TEST_API" in res.json()
 
-    res_del = client.delete("/api/dictionary/TEST_API", headers=auth_headers())
+    res_del = client.delete("/api/dictionary/TEST_API", headers=headers)
     assert res_del.status_code == 200
     assert "TEST_API" not in res_del.json()
 

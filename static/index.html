@@ -1480,7 +1480,7 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
     }
     async function sendChat() {
       const inp = document.getElementById('chat_input');
-      const box = document.getElementById('chat_messages');
+      const box = document.getElementById('chat_box');
       const msg = (inp ? inp.value : '').trim();
       if (!msg || !box) return;
       const mode = document.getElementById('main_chat_mode')?.value || 'chat';

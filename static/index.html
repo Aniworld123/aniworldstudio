@@ -823,6 +823,8 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       };
       tick();
     }
+
+    function playTone(freq = 520, dur = 0.08) {
       try {
         const ctx = new (window.AudioContext || window.webkitAudioContext)();
         const osc = ctx.createOscillator();

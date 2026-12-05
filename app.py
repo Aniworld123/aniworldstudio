@@ -143,6 +143,7 @@ class BatchRequest(BaseModel):
 
 
 @app.get("/", response_class=HTMLResponse)
+@app.get("/app.py", response_class=HTMLResponse)
 def index():
     import sys
     base_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))

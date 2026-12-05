@@ -929,7 +929,25 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
             piece.position.set((c - 5) * 1.0, 0.3, (r - 5) * 1.0);
             gScene.add(piece);
             gTurn = gTurn === 1 ? 2 : 1;
-            game_hud.innerText = gTurn === 1 ? 'Lượt của bạn (Xanh)' : 'Lượt đối thủ (Cam)';
+            game_hud.innerText = gTurn === 1 ? 'Lượt của bạn (Xanh)' : 'AI đang suy nghĩ...';
+            if (gTurn === 2) {
+              setTimeout(() => {
+                for (let rr = 0; rr < 11; rr++) {
+                  for (let cc = 0; cc < 11; cc++) {
+                    if (gBoardState[rr][cc] === 0 && (Math.abs(rr - r) <= 1 && Math.abs(cc - c) <= 1)) {
+                      gBoardState[rr][cc] = 2;
+                      const aiP = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.25, 24), new THREE.MeshStandardMaterial({ color: 0xf97316 }));
+                      aiP.position.set((cc - 5) * 1.0, 0.3, (rr - 5) * 1.0);
+                      gScene.add(aiP);
+                      playTone(420, 0.08);
+                      gTurn = 1;
+                      game_hud.innerText = 'Lượt của bạn (Xanh)';
+                      return;
+                    }
+                  }
+                }
+              }, 350);
+            }
           }
         };
       } else if (type === 'ludo') {
@@ -1171,6 +1189,7 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
         const blob = await res.blob();
         tts_player.src = URL.createObjectURL(blob);
         tts_player.style.display = 'block';
+        drawVoiceWave();
         tts_player.play();
         loadHistory();
       } finally {

@@ -307,6 +307,7 @@ def admin_list_users():
 class ChatRequest(BaseModel):
     message: str
     model: Optional[str] = None
+    mode: str = "chat"
 
 
 class MusicRequest(BaseModel):

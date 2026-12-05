@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "aniworld-studio",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-05",
+  "containers": [{
+    "class_name": "AniworldApiContainer",
+    "scheduling_policy": "durable_object",
+    "instances": 1,
+    "images": { "base": { "dockerfile": "./Dockerfile" } }
+  }],
+  "durable_objects": {
+    "bindings": [{ "name": "ANIWORLD_API", "class_name": "AniworldApiContainer" }]
+  },
+  "exports": {
+    "AniworldApiContainer": { "type": "durable-object", "storage": "sqlite" }
+  },
+  "observability": { "enabled": true }
+}

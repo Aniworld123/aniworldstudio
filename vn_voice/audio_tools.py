@@ -66,7 +66,7 @@ def concat_audio_ffmpeg(input_paths: List[str], output_path: str) -> str:
 
     try:
         cmd = [
-            "ffmpeg", "-y", "-f", "concat", "-safe", "0",
+            get_ffmpeg_exe(), "-y", "-f", "concat", "-safe", "0",
             "-i", list_file, "-c", "copy", output_path,
         ]
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -81,7 +81,8 @@ def convert_audio_format(input_path: str, output_path: str, volume_db: float = 0
     Audio Editor cơ bản: Xuất MP3/WAV, điều chỉnh âm lượng (dB), fade-in / fade-out.
     Yêu cầu ffmpeg trên Windows/macOS.
     """
-    if not has_ffmpeg():
+    ffmpeg_bin = get_ffmpeg_exe()
+    if not ffmpeg_bin:
         raise RuntimeError("Chưa cài đặt ffmpeg. Vui lòng cài ffmpeg để dùng Audio Editor & xuất WAV/Mixing.")
 
     filters = []

@@ -14,6 +14,8 @@ class RenderQueue:
         self.db_path = db_path
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
         self.semaphore = asyncio.Semaphore(max_concurrent)
+        # Giữ tham chiếu tới task nền, nếu không asyncio có thể thu gom rác giữa chừng.
+        self._tasks: set = set()
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
@@ -76,7 +78,15 @@ class RenderQueue:
 
     def enqueue(self, name: str, coro_fn: Callable[[str], Coroutine[Any, Any, Any]]) -> str:
         job_id = self.create_job(name)
-        asyncio.create_task(self.run_job(job_id, coro_fn))
+        task = asyncio.create_task(self.run_job(job_id, coro_fn))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return job_id
+
+    async def run_now(self, name: str, coro_fn: Callable[[str], Coroutine[Any, Any, Any]]) -> str:
+        """Chạy job ngay trong request (dùng cho serverless, nơi không có tác vụ nền)."""
+        job_id = self.create_job(name)
+        await self.run_job(job_id, coro_fn)
         return job_id
 
     def get_job(self, job_id: str) -> Dict[str, Any]:

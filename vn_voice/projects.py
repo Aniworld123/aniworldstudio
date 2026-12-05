@@ -28,10 +28,14 @@ class ProjectManager:
                     id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
                     created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    owner TEXT NOT NULL DEFAULT ''
                 )
                 """
             )
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(projects)")}
+            if "owner" not in cols:
+                conn.execute("ALTER TABLE projects ADD COLUMN owner TEXT NOT NULL DEFAULT ''")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS project_versions (
@@ -45,29 +49,33 @@ class ProjectManager:
                 """
             )
 
-    def list_projects(self) -> List[Dict[str, Any]]:
+    def list_projects(self, owner: str = "") -> List[Dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
                 """
                 SELECT p.id, p.name, p.updated_at, COUNT(v.id) AS versions_count
                 FROM projects p
                 LEFT JOIN project_versions v ON p.id = v.project_id
+                WHERE p.owner = ?
                 GROUP BY p.id
                 ORDER BY p.updated_at DESC
-                """
+                """,
+                (owner,),
             ).fetchall()
             return [dict(r) for r in rows]
 
-    def save_version(self, project_id: str, name: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def save_version(self, project_id: str, name: str, payload: Dict[str, Any], owner: str = "") -> Dict[str, Any]:
         now = time.strftime("%Y-%m-%d %H:%M:%S")
         with self._connect() as conn:
-            existing = conn.execute("SELECT id FROM projects WHERE id = ?", (project_id,)).fetchone()
+            existing = conn.execute("SELECT id, owner FROM projects WHERE id = ?", (project_id,)).fetchone()
+            if existing and existing["owner"] != owner:
+                raise PermissionError(f"Mã dự án '{project_id}' đã được người khác sử dụng.")
             if existing:
                 conn.execute("UPDATE projects SET name = ?, updated_at = ? WHERE id = ?", (name, now, project_id))
             else:
                 conn.execute(
-                    "INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
-                    (project_id, name, now, now),
+                    "INSERT INTO projects (id, name, created_at, updated_at, owner) VALUES (?, ?, ?, ?, ?)",
+                    (project_id, name, now, now, owner),
                 )
 
             count = conn.execute(

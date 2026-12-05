@@ -681,12 +681,13 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
         <h2 id="game_title" style="margin:0;">🎲 Cờ Tỷ Phú 3D</h2>
         <div style="display:flex;gap:8px;align-items:center;">
           <span id="game_hud" class="badge" style="font-size:0.85rem;padding:0.35rem 0.75rem;">Sẵn sàng</span>
+          <button class="btn btn-sec" onclick="const c=document.getElementById('game_3d_container'); if(c.requestFullscreen) c.requestFullscreen(); else if(c.webkitRequestFullscreen) c.webkitRequestFullscreen();" style="margin:0;padding:0.45rem 0.9rem;">⛶ Toàn màn hình</button>
           <button class="btn" id="game_action_btn" onclick="gameAction()" style="margin:0;padding:0.45rem 1rem;">🎲 Tung xúc xắc</button>
           <button class="btn btn-sec" onclick="initGame3D(currentGame)" style="margin:0;padding:0.45rem 0.9rem;">🔄 Chơi lại</button>
         </div>
       </div>
-      <div class="card" style="padding:0.5rem;overflow:hidden;">
-        <div id="game_3d_container" style="width:100%;height:500px;border-radius:10px;overflow:hidden;background:#0f172a;"></div>
+      <div class="card" style="padding:0.4rem;overflow:hidden;">
+        <div id="game_3d_container" style="width:100%;height:78vh;min-height:540px;border-radius:10px;overflow:hidden;background:#0f172a;"></div>
       </div>
     </section>
 

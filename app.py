@@ -173,8 +173,16 @@ def _ensure_tenant_schema(conn):
     conn.commit()
 
 
+def _user_storage_dir(user):
+    # Hash the account identifier so it can never become a filesystem path component.
+    account_key = hashlib.sha256(user["username"].encode("utf-8")).hexdigest()
+    path = os.path.join(STUDIO_DATA_DIR, "users", account_key)
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
 def _user_pron_dict(user):
-    path = os.path.join(STUDIO_DATA_DIR, "users", user["username"], "pronunciation_dict.json")
+    path = os.path.join(_user_storage_dir(user), "pronunciation_dict.json")
     return PronunciationDictionary(path)
 
 
@@ -430,8 +438,8 @@ def auth_bootstrap_admin(req: AuthRequest, x_bootstrap_token: Optional[str] = He
     if not x_bootstrap_token or not hmac.compare_digest(x_bootstrap_token, configured):
         raise HTTPException(status_code=403, detail="Bootstrap token không hợp lệ.")
     u = req.username.strip()
-    if len(u) < 3 or len(req.password) < _MIN_PASSWORD_LENGTH:
-        raise HTTPException(status_code=400, detail=f"Tên đăng nhập tối thiểu 3 ký tự và mật khẩu tối thiểu {_MIN_PASSWORD_LENGTH} ký tự.")
+    if len(u) < 3 or len(u) > 64 or not u.replace("_", "").replace("-", "").isalnum() or len(req.password) < _MIN_PASSWORD_LENGTH:
+        raise HTTPException(status_code=400, detail=f"Tên đăng nhập 3-64 ký tự, chỉ gồm chữ, số, _ hoặc -; mật khẩu tối thiểu {_MIN_PASSWORD_LENGTH} ký tự.")
     with _db_connect() as conn:
         _ensure_user_schema(conn)
         if conn.execute("SELECT 1 FROM users WHERE role = 'admin'").fetchone():
@@ -802,7 +810,7 @@ async def upload_voice_clone(
 ):
     import shutil
     in_path = await _save_validated_upload(sample_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, f"clone_{name}")
-    user_clone_dir = os.path.join(STUDIO_DATA_DIR, "users", user["username"], "voice_clones")
+    user_clone_dir = os.path.join(_user_storage_dir(user), "voice_clones")
     os.makedirs(user_clone_dir, exist_ok=True)
     dest_path = os.path.join(user_clone_dir, os.path.basename(in_path))
     shutil.move(in_path, dest_path)

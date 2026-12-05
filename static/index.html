@@ -712,6 +712,15 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
 
     function setChatMode(mode, btn) {
       if (document.getElementById('main_chat_mode')) main_chat_mode.value = mode;
+      const cfg = {
+        chat: { title: '💬 Chat AI', ph: 'Nhập câu hỏi hoặc trò chuyện với AI...' },
+        image: { title: '🎨 Tạo ảnh AI', ph: 'Mô tả chi tiết hình ảnh bạn muốn tạo...' },
+        article: { title: '📝 Viết bài SEO & Content', ph: 'Nhập chủ đề bài viết cần AI triển khai...' },
+        research: { title: '🔬 Nghiên cứu chuyên sâu', ph: 'Nhập vấn đề hoặc chủ đề cần nghiên cứu, phân tích...' }
+      }[mode] || { title: '💬 AI CHAT', ph: 'Nhập câu hỏi hoặc yêu cầu...' };
+      const h2 = document.querySelector('#chatbot h2');
+      if (h2) h2.innerText = cfg.title;
+      if (document.getElementById('chat_input')) chat_input.placeholder = cfg.ph;
       showTab('chatbot', btn);
     }
 

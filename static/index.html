@@ -266,6 +266,11 @@
       <button class="nav-btn" onclick="initGame3D('caro', this)">⭕ Cờ Caro 3D</button>
       <button class="nav-btn" onclick="initGame3D('ludo', this)">🐴 Cờ Cá Ngựa 3D</button>
     </div>
+
+    <div id="nav_admin" style="display:none;">
+      <div class="nav-group">🛡️ ADMIN STUDIO</div>
+      <button class="nav-btn active" onclick="showTab('admin_panel', this)">Quản lý người dùng &amp; AI</button>
+    </div>
   </aside>
 
   <main class="main">
@@ -836,10 +841,12 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       const isMusic = (tabId === 'music_studio');
       const isChat = (tabId === 'chatbot');
       const isGame = (tabId === 'game_studio');
-      nav_voice.style.display = (isMusic || isChat || isGame) ? 'none' : 'block';
+      const isAdmin = (tabId === 'admin_panel');
+      nav_voice.style.display = (isMusic || isChat || isGame || isAdmin) ? 'none' : 'block';
       nav_music.style.display = isMusic ? 'block' : 'none';
       if (document.getElementById('nav_chat')) nav_chat.style.display = isChat ? 'block' : 'none';
       if (document.getElementById('nav_game')) nav_game.style.display = isGame ? 'block' : 'none';
+      if (document.getElementById('nav_admin')) nav_admin.style.display = isAdmin ? 'block' : 'none';
       showTab(tabId);
       if (isGame) initGame3D('monopoly');
     }

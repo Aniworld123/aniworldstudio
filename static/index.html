@@ -824,6 +824,23 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       tick();
     }
 
+    function checkCaroWin(r, c, p) {
+      const dirs = [[1,0],[0,1],[1,1],[1,-1]];
+      for (const [dr, dc] of dirs) {
+        let cnt = 1;
+        for (let s = 1; s < 5; s++) {
+          const nr = r + dr * s, nc = c + dc * s;
+          if (nr >= 0 && nr < 11 && nc >= 0 && nc < 11 && gBoardState[nr][nc] === p) cnt++; else break;
+        }
+        for (let s = 1; s < 5; s++) {
+          const nr = r - dr * s, nc = c - dc * s;
+          if (nr >= 0 && nr < 11 && nc >= 0 && nc < 11 && gBoardState[nr][nc] === p) cnt++; else break;
+        }
+        if (cnt >= 5) return true;
+      }
+      return false;
+    }
+
     function playTone(freq = 520, dur = 0.08) {
       try {
         const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -930,6 +947,7 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
             const piece = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.25, 24), new THREE.MeshStandardMaterial({ color: gTurn === 1 ? 0x38bdf8 : 0xf97316 }));
             piece.position.set((c - 5) * 1.0, 0.3, (r - 5) * 1.0);
             gScene.add(piece);
+            if (checkCaroWin(r, c, 1)) { playTone(880, 0.25); game_hud.innerText = '🎉 BẠN ĐÃ THẮNG!'; gTurn = 0; return; }
             gTurn = gTurn === 1 ? 2 : 1;
             game_hud.innerText = gTurn === 1 ? 'Lượt của bạn (Xanh)' : 'AI đang suy nghĩ...';
             if (gTurn === 2) {
@@ -942,6 +960,7 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
                       aiP.position.set((cc - 5) * 1.0, 0.3, (rr - 5) * 1.0);
                       gScene.add(aiP);
                       playTone(420, 0.08);
+                      if (checkCaroWin(rr, cc, 2)) { playTone(300, 0.3); game_hud.innerText = '🤖 AI ĐÃ THẮNG!'; gTurn = 0; return; }
                       gTurn = 1;
                       game_hud.innerText = 'Lượt của bạn (Xanh)';
                       return;

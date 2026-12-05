@@ -834,6 +834,7 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
           if (document.getElementById('launcher_admin_btn')) launcher_admin_btn.style.display = 'inline-block';
         }
         auth_gate.style.display = 'none';
+        loadAccountUsage();
       } catch (e) {
         auth_msg.innerText = 'Lỗi kết nối: ' + e.message;
       }
@@ -854,6 +855,7 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
           localStorage.setItem('aniworld_user', current.username);
           localStorage.setItem('aniworld_role', current.role);
           auth_gate.style.display = 'none';
+        loadAccountUsage();
           if (current.role === 'admin') {
             nav_admin_btn.style.display = 'block';
             launcher_admin_btn.style.display = 'inline-block';

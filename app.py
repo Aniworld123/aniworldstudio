@@ -296,15 +296,25 @@ def auth_login(req: AuthRequest):
     return {"status": "ok", "username": u, "role": row[1]}
 
 
+@app.post("/api/admin/users")
 @app.get("/api/admin/users")
 def admin_list_users():
     import sqlite3
     db_path = os.path.join(STUDIO_DATA_DIR, "studio.db")
     with sqlite3.connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
-        conn.execute("CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, role TEXT DEFAULT 'user', ai_usage INTEGER DEFAULT 0, created_at TEXT NOT NULL)")
-        rows = conn.execute("SELECT username, role, ai_usage, created_at FROM users ORDER BY created_at ASC").fetchall()
+        conn.execute("CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, role TEXT DEFAULT 'user', ai_usage INTEGER DEFAULT 0, is_locked INTEGER DEFAULT 0, ai_quota INTEGER DEFAULT 50, created_at TEXT NOT NULL)")
+        rows = conn.execute("SELECT username, role, ai_usage, COALESCE(is_locked, 0) AS is_locked, COALESCE(ai_quota, 50) AS ai_quota, created_at FROM users ORDER BY created_at ASC").fetchall()
         return [dict(r) for r in rows]
+
+
+@app.post("/api/admin/user/toggle-lock")
+def admin_toggle_lock(username: str):
+    import sqlite3
+    db_path = os.path.join(STUDIO_DATA_DIR, "studio.db")
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("UPDATE users SET is_locked = CASE WHEN COALESCE(is_locked, 0) = 0 THEN 1 ELSE 0 END WHERE username = ?", (username,))
+    return {"status": "ok"}
 
 
 class ChatRequest(BaseModel):

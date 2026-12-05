@@ -818,8 +818,13 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
     async function loadAdminUsers() {
       const data = await (await fetch('/api/admin/users')).json();
       admin_users_list.innerHTML = data.map(u =>
-        `<div class="list-item"><span><strong>${u.username}</strong> <span class="badge">${u.role}</span><br><small style="color:var(--muted)">Tạo lúc: ${u.created_at}</small></span><span class="badge">AI Usage: ${u.ai_usage}</span></div>`
+        `<div class="list-item"><span><strong>${u.username}</strong> <span class="badge">${u.role}</span> ${u.is_locked ? '<span class="badge" style="color:#dc2626">Đã khóa</span>' : ''}<br><small style="color:var(--muted)">Tạo lúc: ${u.created_at}</small></span><span style="display:flex;gap:6px;align-items:center;"><span class="badge">AI: ${u.ai_usage}/${u.ai_quota || 50}</span><button class="btn btn-sec" style="margin:0;padding:0.25rem 0.6rem;font-size:0.78rem;" onclick="toggleUserLock('${u.username}')">${u.is_locked ? 'Mở khóa' : 'Khóa'}</button></span></div>`
       ).join('') || 'Chưa có tài khoản nào.';
+    }
+    async function toggleUserLock(u) {
+      await fetch('/api/admin/user/toggle-lock?username=' + encodeURIComponent(u), { method: 'POST' });
+      loadAdminUsers();
+      showToast('Đã cập nhật trạng thái tài khoản ' + u);
     }
 
     function setChatMode(mode, btn) {

@@ -79,3 +79,30 @@ After login, store `access_token` using an appropriately protected client-side s
 - Add rate limiting, login throttling, audit logs, CSRF strategy if cookie auth is introduced, and secret rotation.
 - Ensure all production deployments (not only Vercel) explicitly configure `APP_SESSION_SECRET`; local development fallback secrets are ephemeral.
 - Review CORS, trusted hosts, HTTPS enforcement, upload scanning and storage permissions.
+
+
+## Multi-tenant API security — implemented in the feature branch
+
+- A FastAPI middleware now requires a valid bearer token for every `/api/*` route except registration, login and the one-time bootstrap endpoint. This includes system metadata, voices, AI model/status endpoints, audio/video processing, projects, jobs, history, dictionaries, voice-clone listing and administrative APIs.
+- Session tokens carry a version number. Logout and administrator account-lock changes increment the database version and invalidate previously issued tokens.
+- Projects and project versions are queried and written only under the authenticated account. Existing projects with no owner are intentionally quarantined (not assigned to the first account).
+- Render jobs carry an owner ID; job status is visible only to the owning account. Existing jobs without an owner are not exposed.
+- Render history is filtered by owner. Existing history rows without an owner remain inaccessible.
+- Generated files are registered in an owner-to-asset table. Both history downloads and the new `GET /api/assets/{filename}` endpoint verify ownership before serving a file.
+- Pronunciation dictionaries are stored under per-account directories.
+- Voice-clone samples are stored under per-account directories.
+- The browser attaches its session token to protected API calls and validates the current session on page restoration. Logout invalidates the server-side token version.
+
+### Data migration and compatibility
+
+Existing project, render-job and history rows created before tenant ownership was added have a null owner. They are deliberately not assigned to an arbitrary user; this prevents accidental data disclosure during migration. An explicit reviewed ownership-import procedure is required if legacy records must be retained.
+
+The existing shared upload scratch directory is used only for short-lived request processing. Persistent voice-clone samples are moved into the authenticated user's directory. Generated downloadable assets are owner-indexed before they can be retrieved through the asset API.
+
+### Remaining production hardening
+
+- Add per-account quotas, rate limits and abuse controls for expensive AI/TTS/render routes.
+- Add durable shared object storage and a distributed job queue for multi-instance deployment; the current local filesystem and in-process task scheduling are not a SaaS-grade storage/queue architecture.
+- Add automated retention, backup/restore, audit events and security monitoring.
+- Review all deployment environments for persistent `APP_SESSION_SECRET`, HTTPS, trusted hosts and explicit CORS allowlists.
+- Perform an independent security review and deployment-specific penetration test before opening public registration.

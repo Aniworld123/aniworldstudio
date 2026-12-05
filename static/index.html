@@ -919,21 +919,60 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       container.innerHTML = '';
 
       gScene = new THREE.Scene();
-      gScene.background = new THREE.Color(0x0f172a);
-      gCamera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 100);
+      gScene.background = new THREE.Color(0x050814);
+      gScene.fog = new THREE.FogExp2(0x050814, 0.016);
+      gCamera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 150);
       gCamera.position.set(0, 14, 14);
       gCamera.lookAt(0, 0, 0);
 
-      gRenderer = new THREE.WebGLRenderer({ antialias: true });
+      gRenderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      gRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       gRenderer.setSize(container.clientWidth, container.clientHeight);
       gRenderer.shadowMap.enabled = true;
       gRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
       gRenderer.toneMapping = THREE.ACESFilmicToneMapping;
-      gRenderer.toneMappingExposure = 1.15;
+      gRenderer.toneMappingExposure = 1.25;
       container.appendChild(gRenderer.domElement);
+
+      // Atmospheric 3D Starfield
+      const starGeo = new THREE.BufferGeometry();
+      const starPos = new Float32Array(450 * 3);
+      for (let i = 0; i < 450 * 3; i++) starPos[i] = (Math.random() - 0.5) * 80;
+      starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+      const starField = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0x93c5fd, size: 0.16, transparent: true, opacity: 0.75 }));
+      gScene.add(starField);
+
+      // Cinematic Rim & Key Lighting
+      gScene.add(new THREE.HemisphereLight(0x38bdf8, 0x0f172a, 0.7));
+      const keyLight = new THREE.DirectionalLight(0xffffff, 1.4);
+      keyLight.position.set(10, 22, 12);
+      keyLight.castShadow = true;
+      keyLight.shadow.mapSize.width = 2048;
+      keyLight.shadow.mapSize.height = 2048;
+      gScene.add(keyLight);
+      const rimCyan = new THREE.PointLight(0x38bdf8, 2.2, 35);
+      rimCyan.position.set(-12, 6, -12);
+      gScene.add(rimCyan);
+      const rimGold = new THREE.PointLight(0xf59e0b, 1.8, 35);
+      rimGold.position.set(12, 6, 12);
+      gScene.add(rimGold);
+
+      // Luxury Obsidian Tabletop + Neon Grid
+      const table = new THREE.Mesh(
+        new THREE.CylinderGeometry(16, 16.5, 0.5, 64),
+        new THREE.MeshStandardMaterial({ color: 0x0b1120, metalness: 0.75, roughness: 0.22 })
+      );
+      table.position.y = -0.3;
+      table.receiveShadow = true;
+      gScene.add(table);
+      const grid = new THREE.GridHelper(24, 24, 0x38bdf8, 0x1e293b);
+      grid.position.y = -0.04;
+      gScene.add(grid);
+
       if (THREE.OrbitControls) {
         gControls = new THREE.OrbitControls(gCamera, gRenderer.domElement);
         gControls.enableDamping = true;
+        gControls.dampingFactor = 0.06;
         gControls.maxPolarAngle = Math.PI / 2.1;
       }
 

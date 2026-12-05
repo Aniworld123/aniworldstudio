@@ -202,7 +202,8 @@ def _owned_asset_path(filename, user):
     path = os.path.join(OUTPUT_DIR, safe_name)
     if not os.path.isfile(path):
         raise HTTPException(status_code=404, detail="Tệp đã hết hạn hoặc bị xóa.")
-    return path, row["media_type"]
+    media_types = {"audio": "audio/mpeg", "video": "video/mp4"}
+    return path, media_types.get(row["media_type"], "application/octet-stream")
 
 
 async def _save_validated_upload(file: UploadFile, allowed_exts: set, max_bytes: int, prefix: str) -> str:

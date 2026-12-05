@@ -335,10 +335,17 @@ async def compose_music(req: MusicRequest):
     except Exception:
         arrangement += "BPM: 95 | Hợp âm gợi ý: C - G - Am - F | Nhịp 4/4."
 
+    import base64
     out_mp3 = os.path.join(OUTPUT_DIR, f"song_{uuid.uuid4().hex[:8]}.mp3")
     synth = VietVoiceSynthesizer(voice_id=req.voice_id, style=ProsodyStyle.PODCAST)
     await synth.synthesize_async(pron_dict.apply(req.lyrics), out_mp3)
-    return {"arrangement": arrangement, "audio_file": os.path.basename(out_mp3)}
+    with open(out_mp3, "rb") as f:
+        b64_audio = base64.b64encode(f.read()).decode("ascii")
+    return {
+        "arrangement": arrangement,
+        "audio_file": os.path.basename(out_mp3),
+        "audio_data_url": f"data:audio/mpeg;base64,{b64_audio}",
+    }
 
 
 @app.post("/api/chat")

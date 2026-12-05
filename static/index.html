@@ -755,7 +755,7 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
         if (!res.ok) return alert(data.detail || 'Lỗi tạo bài hát');
         mus_arrangement.innerText = data.arrangement;
         mus_arrangement.style.display = 'block';
-        mus_player.src = '/api/history/file/' + data.audio_file;
+        mus_player.src = data.audio_data_url || ('/api/history/file/' + data.audio_file);
         mus_player.style.display = 'block';
         mus_player.play();
       } finally {

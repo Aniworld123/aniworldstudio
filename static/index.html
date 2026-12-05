@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ANIWORLD STUDIO</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
   <style>
     :root {
       --bg: #f8fafc;
@@ -784,7 +785,20 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       if (isGame) initGame3D('monopoly');
     }
 
-    let currentGame = 'monopoly', gScene, gCamera, gRenderer, gAnimId, gPieces = [], gBoardState = [], gTurn = 1, gPos = [0, 0], gMoney = [1500, 1500];
+    function playTone(freq = 520, dur = 0.08) {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.12, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.start(); osc.stop(ctx.currentTime + dur);
+      } catch (e) {}
+    }
+
+    let currentGame = 'monopoly', gScene, gCamera, gRenderer, gControls, gAnimId, gPieces = [], gBoardState = [], gTurn = 1, gPos = [0, 0], gMoney = [1500, 1500], gOwners = Array(24).fill(-1);
     function initGame3D(type, btn) {
       currentGame = type;
       if (btn) showTab('game_studio', btn);
@@ -803,6 +817,11 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       gRenderer.setSize(container.clientWidth, container.clientHeight);
       gRenderer.shadowMap.enabled = true;
       container.appendChild(gRenderer.domElement);
+      if (THREE.OrbitControls) {
+        gControls = new THREE.OrbitControls(gCamera, gRenderer.domElement);
+        gControls.enableDamping = true;
+        gControls.maxPolarAngle = Math.PI / 2.1;
+      }
 
       gScene.add(new THREE.AmbientLight(0xffffff, 0.65));
       const dir = new THREE.DirectionalLight(0xffffff, 0.85);
@@ -890,13 +909,14 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
 
       const animate = () => {
         gAnimId = requestAnimationFrame(animate);
-        gScene.rotation.y += 0.002;
+        if (gControls) gControls.update();
         gRenderer.render(gScene, gCamera);
       };
       animate();
     }
 
     function gameAction() {
+      playTone(640, 0.1);
       const dice = Math.floor(Math.random() * 6) + 1;
       if (currentGame === 'monopoly' && gPieces.length === 2) {
         gPos[gTurn] = (gPos[gTurn] + dice) % 24;
@@ -907,14 +927,27 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
         else if (side === 2) { x = 5 - idx * 1.8; z = -5; }
         else { x = -5; z = -5 + idx * 1.8; }
         gPieces[gTurn].position.set(x, 0.8, z);
-        gMoney[gTurn] += (dice === 6 ? 200 : -50);
+
+        let note = '';
+        if (gOwners[i] === -1 && gMoney[gTurn] >= 200) {
+          gOwners[i] = gTurn;
+          gMoney[gTurn] -= 200;
+          const house = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.5, 0.45), new THREE.MeshStandardMaterial({ color: gTurn === 0 ? 0x38bdf8 : 0xf97316 }));
+          house.position.set(x, 0.5, z);
+          gScene.add(house);
+          note = `Mua ô ${i + 1} (-$200)`;
+        } else if (gOwners[i] !== -1 && gOwners[i] !== gTurn) {
+          gMoney[gTurn] -= 120;
+          gMoney[gOwners[i]] += 120;
+          note = `Trả tiền thuê ô ${i + 1} (-$120)`;
+        }
         gTurn = gTurn === 0 ? 1 : 0;
-        game_hud.innerText = `Xúc xắc: ${dice} | Bạn: $${gMoney[0]} | AI: $${gMoney[1]}`;
+        game_hud.innerText = `🎲 ${dice} | ${note} | Bạn: $${gMoney[0]} | AI: $${gMoney[1]}`;
       } else if (currentGame === 'ludo' && gPieces.length === 1) {
         gPos[0] = (gPos[0] + dice) % 24;
         const angle = (gPos[0] / 24) * Math.PI * 2;
         gPieces[0].position.set(Math.cos(angle) * 4, 0.85, Math.sin(angle) * 4);
-        game_hud.innerText = `Xúc xắc: ${dice} | Vị trí ngựa: Ô ${gPos[0] + 1}/24`;
+        game_hud.innerText = `🎲 ${dice} | Vị trí ngựa: Ô ${gPos[0] + 1}/24`;
       }
     }
 

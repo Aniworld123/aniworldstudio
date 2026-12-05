@@ -235,6 +235,7 @@
     <button class="nav-btn" onclick="showTab('dict', this)">Pronunciation Dictionary</button>
 
     <button class="nav-btn" onclick="showTab('projects', this)">Dự án &amp; Phiên bản</button>
+    <button class="nav-btn" id="nav_admin_btn" style="display:none;" onclick="showTab('admin_panel', this)">🛡️ Quản trị Admin</button>
     </div>
 
     <div id="nav_music" style="display:none;">
@@ -604,6 +605,15 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       </div>
     </section>
 
+
+    <!-- ADMIN PANEL -->
+    <section id="admin_panel" class="tab">
+      <h2>🛡️ Quản trị Admin — Kiểm soát mức sử dụng AI</h2>
+      <div class="card">
+        <button class="btn" onclick="loadAdminUsers()" style="margin-top:0;margin-bottom:0.8rem;">Làm mới danh sách</button>
+        <div id="admin_users_list">Đang tải danh sách tài khoản...</div>
+      </div>
+    </section>
 
     <footer style="margin-top: 2.5rem; padding-top: 1rem; border-top: 1px solid var(--border); text-align: center; font-size: 0.85rem; color: var(--muted);">
       Bản quyền thuộc <strong>Aniworld</strong> - <a href="mailto:ductin117@gmail.com" style="color: var(--accent2); text-decoration: none;">ductin117@gmail.com</a>

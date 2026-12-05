@@ -1,0 +1,35 @@
+name: Cloudflare migration checks
+
+on:
+  push:
+    branches: ["feature/vercel-durable-storage"]
+  pull_request:
+    branches: [main]
+    paths:
+      - "Dockerfile"
+      - "requirements-cloudflare.txt"
+      - "package.json"
+      - "tsconfig.json"
+      - "wrangler.jsonc"
+      - "src/**"
+      - "app.py"
+      - "vn_voice/**"
+      - ".github/workflows/cloudflare.yml"
+
+jobs:
+  worker-and-container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install Worker dependencies
+        run: npm install --no-audit --no-fund
+      - name: Type-check Worker
+        run: npm run typecheck
+      - name: Validate Wrangler configuration
+        run: npx wrangler deploy --dry-run
+      - name: Build API container
+        run: docker build -t aniworld-studio-api:ci .

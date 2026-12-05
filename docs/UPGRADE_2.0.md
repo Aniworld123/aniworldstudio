@@ -47,3 +47,35 @@ These are intentionally documented rather than hidden behind a superficial "secu
 - P1: Durable render queue, upload/download ownership checks, resource quotas.
 - P1: Frontend workspace redesign and project ownership model.
 - P2: AI Content, Image, and Video Studio workflows.
+
+
+## Security hardening — implemented in this branch
+
+- Removed the hard-coded `anworld/aniworld` administrator password bypass.
+- New registrations always receive the `user` role. First-user automatic administrator escalation is removed.
+- Passwords are stored using salted scrypt (stdlib); existing SHA-256 hashes are upgraded after a successful login.
+- Login issues a signed, expiring bearer token. `GET /api/auth/me` validates the token and reloads the current role and lock state from SQLite.
+- Both administrator user-list routes and the account lock toggle now require a database-backed administrator role.
+- Added one-time administrator bootstrap through `POST /api/auth/bootstrap-admin`, requiring the `X-Bootstrap-Token` header and `ADMIN_BOOTSTRAP_TOKEN` environment variable. It refuses to create a second administrator.
+- Added schema migration for existing `is_locked` and `ai_quota` columns.
+
+### Required deployment configuration
+
+Set these environment variables before deployment:
+
+- `APP_SESSION_SECRET`: a high-entropy, persistent secret (at least 32 random bytes). On Vercel the application now refuses to start without it.
+- `ADMIN_BOOTSTRAP_TOKEN`: a separate high-entropy one-time bootstrap secret. Remove it from the deployment environment immediately after creating the first administrator.
+
+Create the initial administrator by sending `POST /api/auth/bootstrap-admin` with JSON `{"username":"...","password":"..." }` and header `X-Bootstrap-Token: ...`. Use a unique password of at least 12 characters. Then remove `ADMIN_BOOTSTRAP_TOKEN`.
+
+### Client integration
+
+After login, store `access_token` using an appropriately protected client-side strategy and send `Authorization: Bearer <token>` to `/api/auth/me` and the protected `/api/admin/*` endpoints. Never store the bootstrap token in the frontend.
+
+### Remaining security work — do not consider the application fully secured
+
+- Most non-admin application APIs (TTS, projects, history, dictionary, uploads, cloning, jobs, AI, music and production) are still public and need user authentication, ownership checks and quotas before a multi-user public launch.
+- The current bearer token is stateless; implement revocation/refresh or a server-side session store before a higher-assurance deployment.
+- Add rate limiting, login throttling, audit logs, CSRF strategy if cookie auth is introduced, and secret rotation.
+- Ensure all production deployments (not only Vercel) explicitly configure `APP_SESSION_SECRET`; local development fallback secrets are ephemeral.
+- Review CORS, trusted hosts, HTTPS enforcement, upload scanning and storage permissions.

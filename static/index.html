@@ -1019,16 +1019,40 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
         game_action_btn.style.display = 'none';
         gBoardState = Array.from({ length: 11 }, () => Array(11).fill(0));
         gTurn = 1;
-        game_hud.innerText = 'Lượt của bạn (Xanh)';
+        game_hud.innerText = 'Lượt của bạn (X - Xanh)';
+        const spawnCaroPiece = (r, c, player) => {
+          const grp = new THREE.Group();
+          if (player === 1) {
+            const mat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.7, metalness: 0.5, roughness: 0.2 });
+            const b1 = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.16, 0.16), mat);
+            const b2 = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.16, 0.16), mat);
+            b1.rotation.y = Math.PI / 4; b2.rotation.y = -Math.PI / 4;
+            b1.castShadow = true; b2.castShadow = true;
+            grp.add(b1, b2);
+          } else {
+            const mat = new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 0.7, metalness: 0.5, roughness: 0.2 });
+            const ring = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.08, 16, 32), mat);
+            ring.rotation.x = Math.PI / 2;
+            ring.castShadow = true;
+            grp.add(ring);
+          }
+          grp.position.set((c - 5) * 1.0, 0.28, (r - 5) * 1.0);
+          gScene.add(grp);
+        };
         for (let r = 0; r < 11; r++) {
           for (let c = 0; c < 11; c++) {
-            const cell = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.15, 0.92), new THREE.MeshStandardMaterial({ color: (r + c) % 2 === 0 ? 0x334155 : 0x475569 }));
+            const cell = new THREE.Mesh(
+              new THREE.BoxGeometry(0.92, 0.16, 0.92),
+              new THREE.MeshStandardMaterial({ color: (r + c) % 2 === 0 ? 0x1e293b : 0x0f172a, metalness: 0.6, roughness: 0.25 })
+            );
             cell.position.set((c - 5) * 1.0, 0.08, (r - 5) * 1.0);
+            cell.receiveShadow = true;
             cell.userData = { r, c };
             gScene.add(cell);
           }
         }
         gRenderer.domElement.onclick = (e) => {
+          if (gTurn !== 1) return;
           const rect = gRenderer.domElement.getBoundingClientRect();
           const mouse = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
           const ray = new THREE.Raycaster();
@@ -1037,32 +1061,43 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
           const hit = hits.find(h => h.object.userData && h.object.userData.r !== undefined);
           if (hit && gBoardState[hit.object.userData.r][hit.object.userData.c] === 0) {
             const { r, c } = hit.object.userData;
-            gBoardState[r][c] = gTurn;
-            const piece = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.25, 24), new THREE.MeshStandardMaterial({ color: gTurn === 1 ? 0x38bdf8 : 0xf97316 }));
-            piece.position.set((c - 5) * 1.0, 0.3, (r - 5) * 1.0);
-            gScene.add(piece);
+            gBoardState[r][c] = 1;
+            playTone(520, 0.08);
+            spawnCaroPiece(r, c, 1);
             if (checkCaroWin(r, c, 1)) { playTone(880, 0.25); game_hud.innerText = '🎉 BẠN ĐÃ THẮNG!'; gTurn = 0; return; }
-            gTurn = gTurn === 1 ? 2 : 1;
-            game_hud.innerText = gTurn === 1 ? 'Lượt của bạn (Xanh)' : 'AI đang suy nghĩ...';
-            if (gTurn === 2) {
-              setTimeout(() => {
-                for (let rr = 0; rr < 11; rr++) {
-                  for (let cc = 0; cc < 11; cc++) {
-                    if (gBoardState[rr][cc] === 0 && (Math.abs(rr - r) <= 1 && Math.abs(cc - c) <= 1)) {
-                      gBoardState[rr][cc] = 2;
-                      const aiP = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.25, 24), new THREE.MeshStandardMaterial({ color: 0xf97316 }));
-                      aiP.position.set((cc - 5) * 1.0, 0.3, (rr - 5) * 1.0);
-                      gScene.add(aiP);
-                      playTone(420, 0.08);
-                      if (checkCaroWin(rr, cc, 2)) { playTone(300, 0.3); game_hud.innerText = '🤖 AI ĐÃ THẮNG!'; gTurn = 0; return; }
-                      gTurn = 1;
-                      game_hud.innerText = 'Lượt của bạn (Xanh)';
-                      return;
+            gTurn = 2;
+            game_hud.innerText = 'AI đang suy nghĩ...';
+            setTimeout(() => {
+              let best = null, bestScore = -1;
+              const dirs = [[1,0],[0,1],[1,1],[1,-1]];
+              for (let rr = 0; rr < 11; rr++) {
+                for (let cc = 0; cc < 11; cc++) {
+                  if (gBoardState[rr][cc] !== 0) continue;
+                  let score = 0;
+                  for (const [dr, dc] of dirs) {
+                    let p1 = 0, p2 = 0;
+                    for (let k = -4; k <= 4; k++) {
+                      const nr = rr + dr * k, nc = cc + dc * k;
+                      if (nr >= 0 && nr < 11 && nc >= 0 && nc < 11) {
+                        if (gBoardState[nr][nc] === 1) p1++;
+                        else if (gBoardState[nr][nc] === 2) p2++;
+                      }
                     }
+                    score += p2 * p2 * 3 + p1 * p1 * 2;
                   }
+                  if (score > bestScore) { bestScore = score; best = [rr, cc]; }
                 }
-              }, 350);
-            }
+              }
+              if (best) {
+                const [rr, cc] = best;
+                gBoardState[rr][cc] = 2;
+                playTone(360, 0.08);
+                spawnCaroPiece(rr, cc, 2);
+                if (checkCaroWin(rr, cc, 2)) { playTone(220, 0.3); game_hud.innerText = '🤖 AI ĐÃ THẮNG!'; gTurn = 0; return; }
+                gTurn = 1;
+                game_hud.innerText = 'Lượt của bạn (X - Xanh)';
+              }
+            }, 350);
           }
         };
       } else if (type === 'ludo') {

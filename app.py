@@ -9,8 +9,8 @@ import sqlite3
 import time
 from typing import Dict, List, Optional
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile, Depends
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile, Depends, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 from vn_voice import ProsodyStyle, VOICE_PROFILES, VietVoiceSynthesizer
@@ -30,6 +30,18 @@ from vn_voice.render_queue import RenderQueue
 from vn_voice.voice_cloning import VoiceCloningEngine
 
 app = FastAPI(title="VN Regional Voice Studio Pro", version="2.2.0")
+
+_PUBLIC_AUTH_PATHS = {"/api/auth/register", "/api/auth/login", "/api/auth/bootstrap-admin"}
+
+
+@app.middleware("http")
+async def require_auth_for_api(request: Request, call_next):
+    if request.url.path.startswith("/api/") and request.url.path not in _PUBLIC_AUTH_PATHS and request.method != "OPTIONS":
+        try:
+            request.state.user = _current_user(request.headers.get("authorization"))
+        except HTTPException as exc:
+            return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail}, headers=exc.headers)
+    return await call_next(request)
 
 # Authentication uses signed, short-lived bearer tokens. Passwords use scrypt;
 # legacy SHA-256 hashes are upgraded on the next successful login.
@@ -148,6 +160,50 @@ render_queue = RenderQueue(os.path.join(STUDIO_DATA_DIR, "studio.db"))
 clone_engine = VoiceCloningEngine(os.path.join(STUDIO_DATA_DIR, "voice_clones"))
 
 
+def _ensure_tenant_schema(conn):
+    _ensure_user_schema(conn)
+    conn.execute("""CREATE TABLE IF NOT EXISTS studio_assets (
+        filename TEXT PRIMARY KEY, owner_id TEXT NOT NULL, media_type TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )""")
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(render_history)")}
+    if columns and "owner_id" not in columns:
+        conn.execute("ALTER TABLE render_history ADD COLUMN owner_id TEXT")
+    conn.commit()
+
+
+def _user_pron_dict(user):
+    path = os.path.join(STUDIO_DATA_DIR, "users", user["username"], "pronunciation_dict.json")
+    return PronunciationDictionary(path)
+
+
+def _register_asset(path, user, media_type):
+    filename = os.path.basename(path)
+    with _db_connect() as conn:
+        _ensure_tenant_schema(conn)
+        conn.execute(
+            "INSERT OR REPLACE INTO studio_assets (filename, owner_id, media_type, created_at) VALUES (?, ?, ?, ?)",
+            (filename, user["username"], media_type, time.strftime("%Y-%m-%d %H:%M:%S")),
+        )
+    return filename
+
+
+def _owned_asset_path(filename, user):
+    safe_name = os.path.basename(filename)
+    with _db_connect() as conn:
+        _ensure_tenant_schema(conn)
+        row = conn.execute(
+            "SELECT media_type FROM studio_assets WHERE filename = ? AND owner_id = ?",
+            (safe_name, user["username"]),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tệp hoặc bạn không có quyền truy cập.")
+    path = os.path.join(OUTPUT_DIR, safe_name)
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="Tệp đã hết hạn hoặc bị xóa.")
+    return path, row["media_type"]
+
+
 async def _save_validated_upload(file: UploadFile, allowed_exts: set, max_bytes: int, prefix: str) -> str:
     import re
     ext = os.path.splitext(file.filename or "")[1].lower()
@@ -233,17 +289,17 @@ def index():
 
 
 @app.get("/api/system")
-def system_info():
+def system_info(user=Depends(_current_user)):
     return {"ffmpeg": has_ffmpeg(), "voices_count": len(VOICE_PROFILES)}
 
 
 @app.get("/api/voices")
-def list_voices():
+def list_voices(user=Depends(_current_user)):
     return {k: v.__dict__ for k, v in VOICE_PROFILES.items()}
 
 
 @app.post("/api/tts")
-async def create_tts(req: TTSRequest):
+async def create_tts(req: TTSRequest, user=Depends(_current_user)):
     if not req.text.strip():
         raise HTTPException(status_code=400, detail="Văn bản không được để trống.")
     if len(req.text) > 10000:
@@ -253,7 +309,7 @@ async def create_tts(req: TTSRequest):
     except ValueError:
         raise HTTPException(status_code=400, detail=f"Phong cách không hợp lệ: {req.style}")
 
-    processed_text = pron_dict.apply(req.text)
+    processed_text = _user_pron_dict(user).apply(req.text)
     raw_mp3 = os.path.join(OUTPUT_DIR, f"{uuid.uuid4().hex}.mp3")
 
     synth = VietVoiceSynthesizer(
@@ -291,7 +347,7 @@ async def create_tts(req: TTSRequest):
 
 
 @app.post("/api/production/auto")
-async def auto_produce(req: AIRequest):
+async def auto_produce(req: AIRequest, user=Depends(_current_user)):
     """V3.0 AI Production: Tự động tạo kịch bản + Voiceover + Phụ đề SRT trong 1 bước."""
     script = offline_ai.generate_script(req.prompt)
     if req.model != "offline":
@@ -306,7 +362,7 @@ async def auto_produce(req: AIRequest):
 
     out_mp3 = os.path.join(OUTPUT_DIR, f"prod_{uuid.uuid4().hex[:8]}.mp3")
     synth = VietVoiceSynthesizer(voice_id="bac_nu", style=ProsodyStyle.PODCAST)
-    await synth.synthesize_async(pron_dict.apply(script), out_mp3)
+    await synth.synthesize_async(_user_pron_dict(user).apply(script), out_mp3)
 
     # Tạo phụ đề SRT theo độ dài từ thực tế (~2.5 từ/giây)
     lines = [l.strip() for l in script.splitlines() if l.strip() and not l.startswith("[")]
@@ -443,7 +499,7 @@ class MusicRequest(BaseModel):
 
 
 @app.post("/api/music/compose")
-async def compose_music(req: MusicRequest):
+async def compose_music(req: MusicRequest, user=Depends(_current_user)):
     if not req.lyrics.strip():
         raise HTTPException(status_code=400, detail="Vui lòng nhập lời bài hát.")
     arrangement = f"Thể loại: {req.genre.upper()} | Tâm trạng: {req.mood}\n"
@@ -479,7 +535,7 @@ async def compose_music(req: MusicRequest):
     audio_data_url = None
     try:
         synth = VietVoiceSynthesizer(voice_id=req.voice_id, style=ProsodyStyle.PODCAST)
-        await synth.synthesize_async(pron_dict.apply(req.lyrics), out_mp3)
+        await synth.synthesize_async(_user_pron_dict(user).apply(req.lyrics), out_mp3)
         if os.path.exists(out_mp3):
             with open(out_mp3, "rb") as f:
                 b64_audio = base64.b64encode(f.read()).decode("ascii")
@@ -495,7 +551,7 @@ async def compose_music(req: MusicRequest):
 
 
 @app.post("/api/chat")
-async def ai_chat(req: ChatRequest):
+async def ai_chat(req: ChatRequest, user=Depends(_current_user)):
     if not req.message.strip():
         raise HTTPException(status_code=400, detail="Tin nhắn không được để trống.")
     if req.model == "offline":
@@ -531,7 +587,7 @@ async def ai_chat(req: ChatRequest):
 
 
 @app.post("/api/ai/test")
-async def test_ai_connection(req: AIRequest):
+async def test_ai_connection(req: AIRequest, user=Depends(_current_user)):
     model = req.model or ai_client.default_model()
     try:
         res = await ai_client.generate(
@@ -545,7 +601,7 @@ async def test_ai_connection(req: AIRequest):
 
 
 @app.get("/api/ai/models")
-async def ai_models(refresh: bool = False):
+async def ai_models(refresh: bool = False, user=Depends(_current_user)):
     """Danh sách model lấy trực tiếp từ Fosta để người dùng chọn."""
     try:
         models = await ai_client.list_models(refresh=refresh)
@@ -556,7 +612,7 @@ async def ai_models(refresh: bool = False):
 
 
 @app.get("/api/history")
-def get_render_history():
+def get_render_history(user=Depends(_current_user)):
     import sqlite3
     db_path = os.path.join(STUDIO_DATA_DIR, "studio.db")
     with sqlite3.connect(db_path) as conn:
@@ -577,7 +633,7 @@ def get_render_history():
 
 
 @app.get("/api/history/file/{filename}")
-def download_history_file(filename: str):
+def download_history_file(filename: str, user=Depends(_current_user)):
     safe_name = os.path.basename(filename)
     path = os.path.join(OUTPUT_DIR, safe_name)
     if not os.path.exists(path):
@@ -586,7 +642,7 @@ def download_history_file(filename: str):
 
 
 @app.post("/api/ai/generate")
-async def ai_generate(req: AIRequest):
+async def ai_generate(req: AIRequest, user=Depends(_current_user)):
     system_prompts = {
         "script_writer": "Bạn là biên kịch chuyên nghiệp. Hãy viết kịch bản lời bình tự nhiên, có nhịp điệu và đánh dấu *từ nhấn* hợp lý.",
         "voice_director": "Bạn là AI Voice Director. Hãy phân tích văn bản và đề xuất giọng vùng miền (Bắc/Trung/Nam), tốc độ, cao độ và cách nhấn nhá chi tiết.",
@@ -610,45 +666,45 @@ async def ai_generate(req: AIRequest):
 
 
 @app.get("/api/dictionary")
-def get_dictionary():
+def get_dictionary(user=Depends(_current_user)):
     return pron_dict.entries
 
 
 @app.post("/api/dictionary")
-def add_dictionary(entry: DictEntry):
+def add_dictionary(entry: DictEntry, user=Depends(_current_user)):
     pron_dict.add_or_update(entry.word, entry.pronunciation)
     return pron_dict.entries
 
 
 @app.delete("/api/dictionary/{word}")
-def delete_dictionary(word: str):
+def delete_dictionary(word: str, user=Depends(_current_user)):
     pron_dict.delete(word)
     return pron_dict.entries
 
 
 @app.get("/api/projects")
-def list_projects():
+def list_projects(user=Depends(_current_user)):
     return project_mgr.list_projects()
 
 
 @app.post("/api/projects")
-def save_project(req: ProjectSaveRequest):
+def save_project(req: ProjectSaveRequest, user=Depends(_current_user)):
     return project_mgr.save_version(req.project_id, req.name, req.payload)
 
 
 @app.get("/api/ai/status")
-def ai_status():
+def ai_status(user=Depends(_current_user)):
     """Cho biết Fosta đã được cấu hình chưa (không trả key ra ngoài)."""
     return {"fosta_configured": bool(os.getenv("FOSTA_API_KEY") or ai_client.api_key), "default_model": ai_client.default_model()}
 
 
 @app.get("/api/jobs/{job_id}")
-def get_job_status(job_id: str):
+def get_job_status(job_id: str, user=Depends(_current_user)):
     return render_queue.get_job(job_id)
 
 
 @app.post("/api/dialogue")
-async def create_dialogue(req: DialogueRequest):
+async def create_dialogue(req: DialogueRequest, user=Depends(_current_user)):
     if not req.lines:
         raise HTTPException(status_code=400, detail="Danh sách thoại trống.")
     temp_parts = []
@@ -659,7 +715,7 @@ async def create_dialogue(req: DialogueRequest):
             en_voice_id=req.en_voice_id,
             style=ProsodyStyle(req.style),
         )
-        await synth.synthesize_async(pron_dict.apply(line.text), tmp_path)
+        await synth.synthesize_async(_user_pron_dict(user).apply(line.text), tmp_path)
         temp_parts.append(tmp_path)
 
     out_path = os.path.join(OUTPUT_DIR, f"dialogue_{uuid.uuid4().hex}.mp3")
@@ -671,7 +727,7 @@ async def create_dialogue(req: DialogueRequest):
 
 
 @app.post("/api/batch")
-async def batch_generate(req: BatchRequest):
+async def batch_generate(req: BatchRequest, user=Depends(_current_user)):
     async def _run(job_id: str):
         outputs = []
         items = [t for t in req.items if t.strip()]
@@ -680,7 +736,7 @@ async def batch_generate(req: BatchRequest):
         for idx, text in enumerate(items):
             fname = f"batch_{idx+1}_{uuid.uuid4().hex[:6]}.mp3"
             out_path = os.path.join(OUTPUT_DIR, fname)
-            await synth.synthesize_async(pron_dict.apply(text), out_path)
+            await synth.synthesize_async(_user_pron_dict(user).apply(text), out_path)
             outputs.append({"index": idx + 1, "file": fname})
             render_queue.update_progress(job_id, int(((idx + 1) / total) * 95))
         return {"count": len(outputs), "files": outputs}
@@ -696,6 +752,7 @@ async def audio_edit(
     fade_in: float = Form(0.0),
     fade_out: float = Form(0.0),
     export_format: str = Form("mp3"),
+    user=Depends(_current_user),
 ):
     in_path = await _save_validated_upload(audio_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, "edit")
     ext = "wav" if export_format == "wav" else "mp3"
@@ -709,6 +766,7 @@ async def audio_edit(
 async def upload_voice_clone(
     name: str = Form(...),
     sample_file: UploadFile = File(...),
+    user=Depends(_current_user),
 ):
     import shutil
     in_path = await _save_validated_upload(sample_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, f"clone_{name}")
@@ -718,7 +776,7 @@ async def upload_voice_clone(
 
 
 @app.get("/api/voice-clone")
-def list_voice_clones():
+def list_voice_clones(user=Depends(_current_user)):
     return clone_engine.list_clones()
 
 
@@ -729,6 +787,7 @@ async def audio_mix(
     bgm_volume: float = Form(0.2),
     ducking: bool = Form(True),
     preset: str = Form("podcast"),
+    user=Depends(_current_user),
 ):
     v_path = await _save_validated_upload(voice_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, "mix_v")
     b_path = await _save_validated_upload(bgm_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, "mix_b")
@@ -742,6 +801,7 @@ async def audio_mix(
 async def video_sync(
     video_file: UploadFile = File(...),
     audio_file: UploadFile = File(...),
+    user=Depends(_current_user),
 ):
     vid_path = await _save_validated_upload(video_file, ALLOWED_VIDEO_EXTS, MAX_VIDEO_BYTES, "vs_vid")
     aud_path = await _save_validated_upload(audio_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, "vs_aud")

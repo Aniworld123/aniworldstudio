@@ -37,6 +37,10 @@ class RenderQueue:
                 )
                 """
             )
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(render_jobs)")}
+            if "owner_id" not in columns:
+                conn.execute("ALTER TABLE render_jobs ADD COLUMN owner_id TEXT")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_render_jobs_owner ON render_jobs(owner_id, updated_at)")
 
     def create_job(self, name: str, owner_id: str = None) -> str:
         job_id = uuid.uuid4().hex[:10]

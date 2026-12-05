@@ -49,7 +49,12 @@ if _APP_PASSWORD:
             "Yêu cầu đăng nhập", status_code=401,
             headers={"WWW-Authenticate": 'Basic realm="VN Voice Studio", charset="UTF-8"'},
         )
-STUDIO_DATA_DIR = os.getenv("STUDIO_DATA_DIR", os.path.join(os.path.expanduser("~"), "VN_Voice_Studio_Data"))
+_default_data_dir = (
+    "/tmp/VN_Voice_Studio_Data"
+    if os.getenv("VERCEL")
+    else os.path.join(os.path.expanduser("~"), "VN_Voice_Studio_Data")
+)
+STUDIO_DATA_DIR = os.getenv("STUDIO_DATA_DIR", _default_data_dir)
 OUTPUT_DIR = os.path.join(STUDIO_DATA_DIR, "generated_audio")
 UPLOAD_DIR = os.path.join(STUDIO_DATA_DIR, "uploads")
 os.makedirs(OUTPUT_DIR, exist_ok=True)

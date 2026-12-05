@@ -326,7 +326,22 @@ Mang theo bao nhiêu ước mơ đầu.</textarea>
             </select>
           </div>
         </div>
+        <div class="grid2">
+          <div>
+            <label>Nhịp độ (BPM)</label>
+            <input type="number" id="mus_bpm" value="100" min="60" max="180" />
+          </div>
+          <div>
+            <label>Vòng hợp âm</label>
+            <select id="mus_chords">
+              <option value="C-G-Am-F">C - G - Am - F (Pop chuẩn)</option>
+              <option value="Am-F-C-G">Am - F - C - G (Ballad sâu lắng)</option>
+              <option value="Dm-G-C-Am">Dm - G - C - Am (Lo-Fi / Jazz)</option>
+            </select>
+          </div>
+        </div>
         <button class="btn" id="mus_btn" onclick="composeMusic()">🎵 Phối khí &amp; Tạo bài hát</button>
+        <button class="btn btn-sec" onclick="playBeatPreview()">🥁 Nghe thử nhịp BPM</button>
         <div id="mus_arrangement" style="margin-top:1rem;padding:0.75rem;background:#f1f5f9;border-radius:8px;display:none;font-size:0.9rem;white-space:pre-line;"></div>
         <audio id="mus_player" controls style="display:none;"></audio>
       </div>
@@ -479,6 +494,7 @@ Mang theo bao nhiêu ước mơ đầu.</textarea>
           </div>
         </div>
         <button class="btn" id="tts_btn" onclick="runTTS()">Tạo giọng đọc</button>
+        <canvas id="voice_wave" width="600" height="50" style="width:100%;height:50px;margin-top:0.8rem;display:none;background:#0f172a;border-radius:8px;"></canvas>
         <audio id="tts_player" controls style="display:none;"></audio>
       </div>
       <div class="card">
@@ -785,7 +801,28 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       if (isGame) initGame3D('monopoly');
     }
 
-    function playTone(freq = 520, dur = 0.08) {
+    function playBeatPreview() {
+      const bpm = parseInt(document.getElementById('mus_bpm')?.value || '100', 10);
+      const interval = (60 / bpm) * 1000;
+      let count = 0;
+      const t = setInterval(() => {
+        playTone(count % 4 === 0 ? 780 : 440, 0.06);
+        if (++count >= 8) clearInterval(t);
+      }, interval);
+    }
+
+    function animatePieceTo(piece, tx, ty, tz) {
+      const sx = piece.position.x, sy = piece.position.y, sz = piece.position.z;
+      let step = 0;
+      const steps = 16;
+      const tick = () => {
+        step++;
+        const k = step / steps;
+        piece.position.set(sx + (tx - sx) * k, sy + (ty - sy) * k + Math.sin(k * Math.PI) * 0.6, sz + (tz - sz) * k);
+        if (step < steps) requestAnimationFrame(tick);
+      };
+      tick();
+    }
       try {
         const ctx = new (window.AudioContext || window.webkitAudioContext)();
         const osc = ctx.createOscillator();
@@ -932,7 +969,7 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
         else if (side === 1) { x = 5; z = 5 - idx * 1.8; }
         else if (side === 2) { x = 5 - idx * 1.8; z = -5; }
         else { x = -5; z = -5 + idx * 1.8; }
-        gPieces[gTurn].position.set(x, 0.8, z);
+        animatePieceTo(gPieces[gTurn], x, 0.8, z);
 
         let note = '';
         if (gOwners[i] === -1 && gMoney[gTurn] >= 200) {

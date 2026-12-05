@@ -32,6 +32,11 @@ from vn_voice.usage import QuotaExceeded, consume_usage, set_user_plan, usage_sn
 
 app = FastAPI(title="VN Regional Voice Studio Pro", version="2.2.0")
 
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "service": "aniworld-studio-api"}
+
 _PUBLIC_AUTH_PATHS = {"/api/auth/register", "/api/auth/login", "/api/auth/bootstrap-admin"}
 
 

@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VN Regional Voice Studio Pro — Hi-Tech Edition</title>
+  <title>ANIWORLD STUDIO</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <style>
     :root {
       --bg: #f8fafc;
@@ -196,6 +197,11 @@
         <h3 style="margin:0 0 0.5rem;color:var(--purple);font-size:1.3rem;">AI CHAT</h3>
         <p style="margin:0;color:var(--muted);font-size:0.9rem;">Không gian trò chuyện AI đa model thông minh, nhanh chóng.</p>
       </div>
+      <div onclick="enterStudio('game_studio')" style="cursor:pointer;background:#fff;border:2px solid var(--border);border-radius:18px;padding:2rem 1.5rem;box-shadow:0 12px 30px rgba(16,185,129,0.08);transition:transform 0.2s,border-color 0.2s;" onmouseover="this.style.transform='translateY(-4px)';this.style.borderColor='#10b981'" onmouseout="this.style.transform='none';this.style.borderColor='var(--border)'">
+        <div style="font-size:2.8rem;margin-bottom:0.6rem;">🎮</div>
+        <h3 style="margin:0 0 0.5rem;color:#10b981;font-size:1.3rem;">GAME 3D</h3>
+        <p style="margin:0;color:var(--muted);font-size:0.9rem;">Cờ Tỷ Phú 3D, Cờ Caro 3D, Cờ Cá Ngựa 3D với đồ họa Three.js.</p>
+      </div>
     </div>
     <button id="launcher_admin_btn" onclick="enterStudio('admin_panel')" style="display:none;margin-top:1.5rem;padding:0.7rem 1.4rem;border-radius:10px;border:1px solid var(--accent2);background:#fff;color:var(--accent2);font-weight:700;cursor:pointer;">🛡️ Mở Giao Diện Quản Trị Admin</button>
   </div>
@@ -251,6 +257,13 @@
       <button class="nav-btn" onclick="setChatMode('image', this)">🎨 Tạo ảnh</button>
       <button class="nav-btn" onclick="setChatMode('article', this)">📝 Viết bài</button>
       <button class="nav-btn" onclick="setChatMode('research', this)">🔬 Nghiên cứu</button>
+    </div>
+
+    <div id="nav_game" style="display:none;">
+      <div class="nav-group">🎮 GAME 3D</div>
+      <button class="nav-btn active" onclick="initGame3D('monopoly', this)">🎲 Cờ Tỷ Phú 3D</button>
+      <button class="nav-btn" onclick="initGame3D('caro', this)">⭕ Cờ Caro 3D</button>
+      <button class="nav-btn" onclick="initGame3D('ludo', this)">🐴 Cờ Cá Ngựa 3D</button>
     </div>
   </aside>
 
@@ -641,6 +654,21 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
     </section>
 
 
+    <!-- GAME 3D STUDIO -->
+    <section id="game_studio" class="tab">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.8rem;">
+        <h2 id="game_title" style="margin:0;">🎲 Cờ Tỷ Phú 3D</h2>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <span id="game_hud" class="badge" style="font-size:0.85rem;padding:0.35rem 0.75rem;">Sẵn sàng</span>
+          <button class="btn" id="game_action_btn" onclick="gameAction()" style="margin:0;padding:0.45rem 1rem;">🎲 Tung xúc xắc</button>
+          <button class="btn btn-sec" onclick="initGame3D(currentGame)" style="margin:0;padding:0.45rem 0.9rem;">🔄 Chơi lại</button>
+        </div>
+      </div>
+      <div class="card" style="padding:0.5rem;overflow:hidden;">
+        <div id="game_3d_container" style="width:100%;height:500px;border-radius:10px;overflow:hidden;background:#0f172a;"></div>
+      </div>
+    </section>
+
     <!-- ADMIN PANEL -->
     <section id="admin_panel" class="tab">
       <h2>🛡️ Quản trị Admin — Kiểm soát mức sử dụng AI</h2>
@@ -747,10 +775,147 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       studio_launcher.style.display = 'none';
       const isMusic = (tabId === 'music_studio');
       const isChat = (tabId === 'chatbot');
-      nav_voice.style.display = (isMusic || isChat) ? 'none' : 'block';
+      const isGame = (tabId === 'game_studio');
+      nav_voice.style.display = (isMusic || isChat || isGame) ? 'none' : 'block';
       nav_music.style.display = isMusic ? 'block' : 'none';
       if (document.getElementById('nav_chat')) nav_chat.style.display = isChat ? 'block' : 'none';
+      if (document.getElementById('nav_game')) nav_game.style.display = isGame ? 'block' : 'none';
       showTab(tabId);
+      if (isGame) initGame3D('monopoly');
+    }
+
+    let currentGame = 'monopoly', gScene, gCamera, gRenderer, gAnimId, gPieces = [], gBoardState = [], gTurn = 1, gPos = [0, 0], gMoney = [1500, 1500];
+    function initGame3D(type, btn) {
+      currentGame = type;
+      if (btn) showTab('game_studio', btn);
+      const container = document.getElementById('game_3d_container');
+      if (!container || typeof THREE === 'undefined') return;
+      if (gAnimId) cancelAnimationFrame(gAnimId);
+      container.innerHTML = '';
+
+      gScene = new THREE.Scene();
+      gScene.background = new THREE.Color(0x0f172a);
+      gCamera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 100);
+      gCamera.position.set(0, 14, 14);
+      gCamera.lookAt(0, 0, 0);
+
+      gRenderer = new THREE.WebGLRenderer({ antialias: true });
+      gRenderer.setSize(container.clientWidth, container.clientHeight);
+      gRenderer.shadowMap.enabled = true;
+      container.appendChild(gRenderer.domElement);
+
+      gScene.add(new THREE.AmbientLight(0xffffff, 0.65));
+      const dir = new THREE.DirectionalLight(0xffffff, 0.85);
+      dir.position.set(8, 16, 10);
+      dir.castShadow = true;
+      gScene.add(dir);
+
+      const base = new THREE.Mesh(new THREE.BoxGeometry(12, 0.5, 12), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4 }));
+      base.position.y = -0.25;
+      gScene.add(base);
+      gPieces = [];
+
+      if (type === 'monopoly') {
+        game_title.innerText = '🎲 Cờ Tỷ Phú 3D';
+        game_action_btn.style.display = 'inline-block';
+        game_action_btn.innerText = '🎲 Tung xúc xắc';
+        gPos = [0, 0]; gMoney = [1500, 1500]; gTurn = 0;
+        game_hud.innerText = 'Bạn: $1500 | AI: $1500';
+        const colors = [0xef4444, 0xf97316, 0xeab308, 0x22c55e, 0x06b6d4, 0x3b82f6, 0x8b5cf6, 0xec4899];
+        for (let i = 0; i < 24; i++) {
+          const side = Math.floor(i / 6), idx = i % 6;
+          let x = 0, z = 0;
+          if (side === 0) { x = -5 + idx * 1.8; z = 5; }
+          else if (side === 1) { x = 5; z = 5 - idx * 1.8; }
+          else if (side === 2) { x = 5 - idx * 1.8; z = -5; }
+          else { x = -5; z = -5 + idx * 1.8; }
+          const tile = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.25, 1.5), new THREE.MeshStandardMaterial({ color: colors[i % colors.length] }));
+          tile.position.set(x, 0.12, z);
+          gScene.add(tile);
+        }
+        const p1 = new THREE.Mesh(new THREE.ConeGeometry(0.4, 1.1, 16), new THREE.MeshStandardMaterial({ color: 0x38bdf8 }));
+        p1.position.set(-5, 0.8, 5);
+        const p2 = new THREE.Mesh(new THREE.ConeGeometry(0.4, 1.1, 16), new THREE.MeshStandardMaterial({ color: 0xf97316 }));
+        p2.position.set(-4.5, 0.8, 5);
+        gScene.add(p1, p2);
+        gPieces = [p1, p2];
+      } else if (type === 'caro') {
+        game_title.innerText = '⭕ Cờ Caro 3D (Click ô để đánh)';
+        game_action_btn.style.display = 'none';
+        gBoardState = Array.from({ length: 11 }, () => Array(11).fill(0));
+        gTurn = 1;
+        game_hud.innerText = 'Lượt của bạn (Xanh)';
+        for (let r = 0; r < 11; r++) {
+          for (let c = 0; c < 11; c++) {
+            const cell = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.15, 0.92), new THREE.MeshStandardMaterial({ color: (r + c) % 2 === 0 ? 0x334155 : 0x475569 }));
+            cell.position.set((c - 5) * 1.0, 0.08, (r - 5) * 1.0);
+            cell.userData = { r, c };
+            gScene.add(cell);
+          }
+        }
+        gRenderer.domElement.onclick = (e) => {
+          const rect = gRenderer.domElement.getBoundingClientRect();
+          const mouse = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+          const ray = new THREE.Raycaster();
+          ray.setFromCamera(mouse, gCamera);
+          const hits = ray.intersectObjects(gScene.children);
+          const hit = hits.find(h => h.object.userData && h.object.userData.r !== undefined);
+          if (hit && gBoardState[hit.object.userData.r][hit.object.userData.c] === 0) {
+            const { r, c } = hit.object.userData;
+            gBoardState[r][c] = gTurn;
+            const piece = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.25, 24), new THREE.MeshStandardMaterial({ color: gTurn === 1 ? 0x38bdf8 : 0xf97316 }));
+            piece.position.set((c - 5) * 1.0, 0.3, (r - 5) * 1.0);
+            gScene.add(piece);
+            gTurn = gTurn === 1 ? 2 : 1;
+            game_hud.innerText = gTurn === 1 ? 'Lượt của bạn (Xanh)' : 'Lượt đối thủ (Cam)';
+          }
+        };
+      } else if (type === 'ludo') {
+        game_title.innerText = '🐴 Cờ Cá Ngựa 3D';
+        game_action_btn.style.display = 'inline-block';
+        game_action_btn.innerText = '🎲 Tung xúc xắc';
+        gPos = [0, 0]; gTurn = 0;
+        game_hud.innerText = 'Lượt Đỏ: Đang ở chuồng';
+        const stables = [[-4, -4, 0xef4444], [4, -4, 0x3b82f6], [4, 4, 0x22c55e], [-4, 4, 0xeab308]];
+        stables.forEach(([sx, sz, col]) => {
+          const st = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.25, 3.2), new THREE.MeshStandardMaterial({ color: col }));
+          st.position.set(sx, 0.12, sz);
+          gScene.add(st);
+        });
+        const horse = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.2, 12), new THREE.MeshStandardMaterial({ color: 0xffffff }));
+        horse.position.set(-4, 0.85, -4);
+        gScene.add(horse);
+        gPieces = [horse];
+      }
+
+      const animate = () => {
+        gAnimId = requestAnimationFrame(animate);
+        gScene.rotation.y += 0.002;
+        gRenderer.render(gScene, gCamera);
+      };
+      animate();
+    }
+
+    function gameAction() {
+      const dice = Math.floor(Math.random() * 6) + 1;
+      if (currentGame === 'monopoly' && gPieces.length === 2) {
+        gPos[gTurn] = (gPos[gTurn] + dice) % 24;
+        const i = gPos[gTurn], side = Math.floor(i / 6), idx = i % 6;
+        let x = 0, z = 0;
+        if (side === 0) { x = -5 + idx * 1.8; z = 5; }
+        else if (side === 1) { x = 5; z = 5 - idx * 1.8; }
+        else if (side === 2) { x = 5 - idx * 1.8; z = -5; }
+        else { x = -5; z = -5 + idx * 1.8; }
+        gPieces[gTurn].position.set(x, 0.8, z);
+        gMoney[gTurn] += (dice === 6 ? 200 : -50);
+        gTurn = gTurn === 0 ? 1 : 0;
+        game_hud.innerText = `Xúc xắc: ${dice} | Bạn: $${gMoney[0]} | AI: $${gMoney[1]}`;
+      } else if (currentGame === 'ludo' && gPieces.length === 1) {
+        gPos[0] = (gPos[0] + dice) % 24;
+        const angle = (gPos[0] / 24) * Math.PI * 2;
+        gPieces[0].position.set(Math.cos(angle) * 4, 0.85, Math.sin(angle) * 4);
+        game_hud.innerText = `Xúc xắc: ${dice} | Vị trí ngựa: Ô ${gPos[0] + 1}/24`;
+      }
     }
 
     function switchUILang(lang) {

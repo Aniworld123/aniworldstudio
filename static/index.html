@@ -816,6 +816,9 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       gRenderer = new THREE.WebGLRenderer({ antialias: true });
       gRenderer.setSize(container.clientWidth, container.clientHeight);
       gRenderer.shadowMap.enabled = true;
+      gRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      gRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+      gRenderer.toneMappingExposure = 1.15;
       container.appendChild(gRenderer.domElement);
       if (THREE.OrbitControls) {
         gControls = new THREE.OrbitControls(gCamera, gRenderer.domElement);
@@ -823,14 +826,17 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
         gControls.maxPolarAngle = Math.PI / 2.1;
       }
 
-      gScene.add(new THREE.AmbientLight(0xffffff, 0.65));
-      const dir = new THREE.DirectionalLight(0xffffff, 0.85);
-      dir.position.set(8, 16, 10);
+      gScene.add(new THREE.HemisphereLight(0xf8fafc, 0x1e293b, 0.7));
+      const dir = new THREE.DirectionalLight(0xfffbeb, 1.1);
+      dir.position.set(8, 18, 10);
       dir.castShadow = true;
+      dir.shadow.mapSize.width = 1024;
+      dir.shadow.mapSize.height = 1024;
       gScene.add(dir);
 
-      const base = new THREE.Mesh(new THREE.BoxGeometry(12, 0.5, 12), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4 }));
+      const base = new THREE.Mesh(new THREE.BoxGeometry(12, 0.5, 12), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.25 }));
       base.position.y = -0.25;
+      base.receiveShadow = true;
       gScene.add(base);
       gPieces = [];
 

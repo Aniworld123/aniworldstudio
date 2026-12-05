@@ -256,6 +256,26 @@ def _err(e: Exception) -> str:
     return f"{type(e).__name__}: {str(e) or 'không có chi tiết'}"
 
 
+class ChatRequest(BaseModel):
+    message: str
+    model: Optional[str] = None
+
+
+@app.post("/api/chat")
+async def ai_chat(req: ChatRequest):
+    if not req.message.strip():
+        raise HTTPException(status_code=400, detail="Tin nhắn không được để trống.")
+    try:
+        reply = await ai_client.generate(
+            provider="fosta",
+            prompt=req.message,
+            system_prompt="Bạn là Trợ lý AI chuyên gia về giọng đọc, biên kịch và sản xuất âm thanh của VN Voice Studio. Trả lời bằng tiếng Việt ngắn gọn, thân thiện, chuyên nghiệp.",
+        )
+        return {"reply": reply, "source": "fosta"}
+    except Exception:
+        return {"reply": offline_ai.direct_voice(req.message), "source": "offline"}
+
+
 @app.post("/api/ai/test")
 async def test_ai_connection(req: AIRequest):
     model = req.model or ai_client.default_model()

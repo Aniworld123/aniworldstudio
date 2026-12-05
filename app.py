@@ -261,6 +261,34 @@ class ChatRequest(BaseModel):
     model: Optional[str] = None
 
 
+class MusicRequest(BaseModel):
+    lyrics: str
+    genre: str = "pop"
+    mood: str = "chill"
+    voice_id: str = "nam_nu"
+
+
+@app.post("/api/music/compose")
+async def compose_music(req: MusicRequest):
+    if not req.lyrics.strip():
+        raise HTTPException(status_code=400, detail="Vui lòng nhập lời bài hát.")
+    # Tạo bản phối & gợi ý hợp âm từ Fosta AI (hoặc Offline)
+    arrangement = f"Thể loại: {req.genre.upper()} | Tâm trạng: {req.mood}\n"
+    try:
+        arrangement += await ai_client.generate(
+            provider="fosta",
+            prompt=f"Hãy phối khí ngắn gọn (BPM, hợp âm, cấu trúc) cho lời bài hát {req.genre} ({req.mood}):\n{req.lyrics}",
+            system_prompt="Bạn là nhà sản xuất âm nhạc (Music Producer). Trả lời ngắn gọn bằng tiếng Việt.",
+        )
+    except Exception:
+        arrangement += "BPM: 95 | Hợp âm gợi ý: C - G - Am - F | Nhịp 4/4."
+
+    out_mp3 = os.path.join(OUTPUT_DIR, f"song_{uuid.uuid4().hex[:8]}.mp3")
+    synth = VietVoiceSynthesizer(voice_id=req.voice_id, style=ProsodyStyle.PODCAST)
+    await synth.synthesize_async(pron_dict.apply(req.lyrics), out_mp3)
+    return {"arrangement": arrangement, "audio_file": os.path.basename(out_mp3)}
+
+
 @app.post("/api/chat")
 async def ai_chat(req: ChatRequest):
     if not req.message.strip():

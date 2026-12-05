@@ -431,7 +431,7 @@ Mang theo bao nhiêu ước mơ đầu.</textarea>
         </div>
         <div class="grid2">
           <div id="vi_voice_box">
-            <label>Giọng vùng miền (Việt)</label>
+            <label>Giọng vùng miền (Việt) <button type="button" onclick="previewSelectedVoice()" style="margin-left:6px;padding:0.15rem 0.5rem;font-size:0.75rem;border-radius:6px;border:1px solid var(--accent2);background:#fff;color:var(--accent2);cursor:pointer;">🔊 Nghe mẫu</button></label>
             <select id="tts_voice">
               <option value="bac_nu">Hoài My (Miền Bắc - Nữ chuẩn)</option>
               <option value="bac_nu_truyen">Mai Phương (Miền Bắc - Nữ kể chuyện)</option>
@@ -700,6 +700,9 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
     </footer>
   </main>
 
+  <!-- Toast Notification -->
+  <div id="toast_box" style="position:fixed;top:18px;right:18px;z-index:2000;display:none;background:#0f172a;color:#fff;padding:0.75rem 1.2rem;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.2);font-size:0.9rem;font-weight:600;"></div>
+
   <!-- Floating Chatbot Widget góc dưới bên phải -->
   <div id="chat_widget" style="position:fixed;bottom:20px;right:20px;z-index:999;">
     <div id="chat_popup" style="display:none;width:340px;background:#fff;border:1px solid var(--border);border-radius:14px;box-shadow:0 12px 32px rgba(0,0,0,0.18);overflow:hidden;margin-bottom:10px;">
@@ -728,6 +731,47 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
   </div>
 
   <script>
+    function showToast(msg) {
+      const t = document.getElementById('toast_box');
+      if (!t) return;
+      t.innerText = msg;
+      t.style.display = 'block';
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => { t.style.display = 'none'; }, 3000);
+    }
+
+    function toggleTheme() {
+      const dark = document.body.classList.toggle('dark-mode');
+      if (dark) {
+        document.documentElement.style.setProperty('--bg', '#0b1120');
+        document.documentElement.style.setProperty('--panel', 'rgba(15, 23, 42, 0.92)');
+        document.documentElement.style.setProperty('--card', 'rgba(30, 41, 59, 0.9)');
+        document.documentElement.style.setProperty('--text', '#f1f5f9');
+        theme_btn.innerText = '☀️ Giao diện Sáng';
+      } else {
+        document.documentElement.style.setProperty('--bg', '#f8fafc');
+        document.documentElement.style.setProperty('--panel', 'rgba(255, 255, 255, 0.86)');
+        document.documentElement.style.setProperty('--card', 'rgba(255, 255, 255, 0.92)');
+        document.documentElement.style.setProperty('--text', '#0f172a');
+        theme_btn.innerText = '🌙 Giao diện Tối';
+      }
+      showToast(dark ? '🌙 Đã bật Giao diện Tối' : '☀️ Đã bật Giao diện Sáng');
+    }
+
+    async function previewSelectedVoice() {
+      showToast('🔊 Đang tải giọng mẫu...');
+      const res = await fetch('/api/tts', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ text: 'Xin chào, đây là giọng đọc mẫu của Aniworld Studio.', voice_id: tts_voice.value, style: tts_style.value })
+      });
+      if (!res.ok) return showToast('❌ Không thể phát mẫu');
+      tts_player.src = URL.createObjectURL(await res.blob());
+      tts_player.style.display = 'block';
+      drawVoiceWave();
+      tts_player.play();
+    }
+
     function doSignOut() {
       localStorage.removeItem('aniworld_user');
       localStorage.removeItem('aniworld_role');

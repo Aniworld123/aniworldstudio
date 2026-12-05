@@ -32,18 +32,19 @@ class RenderQueue:
                     progress INTEGER NOT NULL,
                     result TEXT,
                     error TEXT,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    owner_id TEXT
                 )
                 """
             )
 
-    def create_job(self, name: str) -> str:
+    def create_job(self, name: str, owner_id: str = None) -> str:
         job_id = uuid.uuid4().hex[:10]
         now = time.strftime("%Y-%m-%d %H:%M:%S")
         with self._connect() as conn:
             conn.execute(
-                "INSERT INTO render_jobs (id, name, status, progress, updated_at) VALUES (?, ?, 'pending', 0, ?)",
-                (job_id, name, now),
+                "INSERT INTO render_jobs (id, name, status, progress, updated_at, owner_id) VALUES (?, ?, 'pending', 0, ?, ?)",
+                (job_id, name, now, owner_id),
             )
         return job_id
 
@@ -74,16 +75,19 @@ class RenderQueue:
                         (str(e), now, job_id),
                     )
 
-    def enqueue(self, name: str, coro_fn: Callable[[str], Coroutine[Any, Any, Any]]) -> str:
-        job_id = self.create_job(name)
+    def enqueue(self, name: str, coro_fn: Callable[[str], Coroutine[Any, Any, Any]], owner_id: str = None) -> str:
+        job_id = self.create_job(name, owner_id)
         asyncio.create_task(self.run_job(job_id, coro_fn))
         return job_id
 
-    def get_job(self, job_id: str) -> Dict[str, Any]:
+    def get_job(self, job_id: str, owner_id: str = None) -> Dict[str, Any]:
         with self._connect() as conn:
-            row = conn.execute("SELECT * FROM render_jobs WHERE id = ?", (job_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM render_jobs WHERE id = ? AND owner_id = ?",
+                (job_id, owner_id),
+            ).fetchone()
             if not row:
-                return {"error": "Job không tồn tại"}
+                return None
             d = dict(row)
             if d.get("result"):
                 d["result"] = json.loads(d["result"])

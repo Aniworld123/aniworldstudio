@@ -28,6 +28,7 @@ from vn_voice.dictionary import PronunciationDictionary
 from vn_voice.projects import ProjectManager
 from vn_voice.render_queue import RenderQueue
 from vn_voice.voice_cloning import VoiceCloningEngine
+from vn_voice.usage import QuotaExceeded, consume_usage, set_user_plan, usage_snapshot
 
 app = FastAPI(title="VN Regional Voice Studio Pro", version="2.2.0")
 
@@ -65,7 +66,7 @@ def _ensure_user_schema(conn):
     conn.execute(
         "CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, "
         "role TEXT DEFAULT 'user', ai_usage INTEGER DEFAULT 0, is_locked INTEGER DEFAULT 0, "
-        "ai_quota INTEGER DEFAULT 50, created_at TEXT NOT NULL)"
+        "ai_quota INTEGER DEFAULT 50, plan TEXT NOT NULL DEFAULT 'free', created_at TEXT NOT NULL)"
     )
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
     if "is_locked" not in columns:
@@ -74,6 +75,8 @@ def _ensure_user_schema(conn):
         conn.execute("ALTER TABLE users ADD COLUMN ai_quota INTEGER NOT NULL DEFAULT 50")
     if "token_version" not in columns:
         conn.execute("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0")
+    if "plan" not in columns:
+        conn.execute("ALTER TABLE users ADD COLUMN plan TEXT NOT NULL DEFAULT 'free'")
 
 
 def _hash_password(password: str) -> str:
@@ -124,7 +127,7 @@ def _current_user(authorization: Optional[str] = Header(default=None)):
     with _db_connect() as conn:
         _ensure_tenant_schema(conn)
         row = conn.execute(
-            "SELECT username, role, COALESCE(is_locked, 0) AS is_locked, COALESCE(token_version, 0) AS token_version FROM users WHERE username = ?",
+            "SELECT username, role, COALESCE(plan, 'free') AS plan, COALESCE(is_locked, 0) AS is_locked, COALESCE(token_version, 0) AS token_version FROM users WHERE username = ?",
             (username,),
         ).fetchone()
     if not row or row["is_locked"] or int(payload.get("ver", -1)) != int(row["token_version"]):
@@ -171,6 +174,13 @@ def _ensure_tenant_schema(conn):
     if columns and "owner_id" not in columns:
         conn.execute("ALTER TABLE render_history ADD COLUMN owner_id TEXT")
     conn.commit()
+
+
+def _consume_quota(user, resource: str, units: int = 1):
+    try:
+        return consume_usage(os.path.join(STUDIO_DATA_DIR, "studio.db"), user["username"], resource, units)
+    except QuotaExceeded as exc:
+        raise HTTPException(status_code=429, detail=exc.payload)
 
 
 def _user_storage_dir(user):
@@ -319,6 +329,7 @@ async def create_tts(req: TTSRequest, user=Depends(_current_user)):
     except ValueError:
         raise HTTPException(status_code=400, detail=f"Phong cách không hợp lệ: {req.style}")
 
+    _consume_quota(user, "tts_characters", len(req.text))
     processed_text = _user_pron_dict(user).apply(req.text)
     raw_mp3 = os.path.join(OUTPUT_DIR, f"{uuid.uuid4().hex}.mp3")
 
@@ -363,6 +374,8 @@ async def create_tts(req: TTSRequest, user=Depends(_current_user)):
 @app.post("/api/production/auto")
 async def auto_produce(req: AIRequest, user=Depends(_current_user)):
     """V3.0 AI Production: Tự động tạo kịch bản + Voiceover + Phụ đề SRT trong 1 bước."""
+    _consume_quota(user, "ai_requests", 1)
+    _consume_quota(user, "render_jobs", 1)
     script = offline_ai.generate_script(req.prompt)
     if req.model != "offline":
         try:
@@ -374,6 +387,7 @@ async def auto_produce(req: AIRequest, user=Depends(_current_user)):
         except Exception:
             pass
 
+    _consume_quota(user, "tts_characters", len(script))
     out_mp3 = os.path.join(OUTPUT_DIR, f"prod_{uuid.uuid4().hex[:8]}.mp3")
     synth = VietVoiceSynthesizer(voice_id="bac_nu", style=ProsodyStyle.PODCAST)
     await synth.synthesize_async(_user_pron_dict(user).apply(script), out_mp3)
@@ -427,7 +441,7 @@ def auth_register(req: AuthRequest):
             "INSERT INTO users (username, password_hash, role, ai_usage, created_at) VALUES (?, ?, 'user', 0, ?)",
             (u, _hash_password(req.password), time.strftime("%Y-%m-%d %H:%M:%S")),
         )
-    return {"status": "ok", "username": u, "role": "user"}
+    return {"status": "ok", "username": u, "role": "user", "plan": "free"}
 
 
 @app.post("/api/auth/bootstrap-admin")
@@ -459,7 +473,7 @@ def auth_login(req: AuthRequest):
     with _db_connect() as conn:
         _ensure_user_schema(conn)
         row = conn.execute(
-            "SELECT password_hash, role, COALESCE(is_locked, 0) AS is_locked, COALESCE(token_version, 0) AS token_version FROM users WHERE username = ?",
+            "SELECT password_hash, role, COALESCE(plan, 'free') AS plan, COALESCE(is_locked, 0) AS is_locked, COALESCE(token_version, 0) AS token_version FROM users WHERE username = ?",
             (u,),
         ).fetchone()
         if not row or row["is_locked"]:
@@ -471,7 +485,7 @@ def auth_login(req: AuthRequest):
             conn.execute("UPDATE users SET password_hash = ? WHERE username = ?", (_hash_password(req.password), u))
         role = row["role"]
     token = _issue_session(u, int(row["token_version"]))
-    return {"status": "ok", "username": u, "role": role, "access_token": token, "token_type": "bearer", "expires_in": _SESSION_TTL_SECONDS}
+    return {"status": "ok", "username": u, "role": role, "plan": row["plan"] or "free", "access_token": token, "token_type": "bearer", "expires_in": _SESSION_TTL_SECONDS}
 
 
 @app.get("/api/auth/me")
@@ -492,10 +506,32 @@ def admin_list_users(user=Depends(_require_admin)):
     with _db_connect() as conn:
         _ensure_user_schema(conn)
         rows = conn.execute(
-            "SELECT username, role, ai_usage, COALESCE(is_locked, 0) AS is_locked, "
+            "SELECT username, role, COALESCE(plan, 'free') AS plan, ai_usage, COALESCE(is_locked, 0) AS is_locked, "
             "COALESCE(ai_quota, 50) AS ai_quota, created_at FROM users ORDER BY created_at ASC"
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+class PlanUpdateRequest(BaseModel):
+    plan: str
+
+
+@app.post("/api/admin/users/{username}/plan")
+def admin_update_user_plan(username: str, req: PlanUpdateRequest, user=Depends(_require_admin)):
+    if req.plan not in ("free", "pro"):
+        raise HTTPException(status_code=400, detail="Gói tài khoản chỉ hỗ trợ free hoặc pro.")
+    with _db_connect() as conn:
+        _ensure_user_schema(conn)
+    if not set_user_plan(os.path.join(STUDIO_DATA_DIR, "studio.db"), username, req.plan):
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản hoặc không thể đổi gói Admin.")
+    return {"status": "ok", "username": username, "plan": req.plan}
+
+
+@app.get("/api/account/usage")
+def account_usage(user=Depends(_current_user)):
+    with _db_connect() as conn:
+        _ensure_tenant_schema(conn)
+    return usage_snapshot(os.path.join(STUDIO_DATA_DIR, "studio.db"), user["username"], user.get("role", "user"))
 
 
 @app.post("/api/admin/user/toggle-lock")
@@ -524,6 +560,8 @@ class MusicRequest(BaseModel):
 async def compose_music(req: MusicRequest, user=Depends(_current_user)):
     if not req.lyrics.strip():
         raise HTTPException(status_code=400, detail="Vui lòng nhập lời bài hát.")
+    _consume_quota(user, "ai_requests", 1)
+    _consume_quota(user, "tts_characters", len(req.lyrics))
     arrangement = f"Thể loại: {req.genre.upper()} | Tâm trạng: {req.mood}\n"
     fosta_key = os.getenv("FOSTA_API_KEY", "").strip()
     fosta_url = os.getenv("FOSTA_API_URL", "https://codex.fosta.app/v1").strip().rstrip("/")
@@ -577,6 +615,7 @@ async def compose_music(req: MusicRequest, user=Depends(_current_user)):
 async def ai_chat(req: ChatRequest, user=Depends(_current_user)):
     if not req.message.strip():
         raise HTTPException(status_code=400, detail="Tin nhắn không được để trống.")
+    _consume_quota(user, "ai_requests", 1)
     if req.model == "offline":
         return {"reply": offline_ai.direct_voice(req.message), "source": "offline"}
 
@@ -611,6 +650,7 @@ async def ai_chat(req: ChatRequest, user=Depends(_current_user)):
 
 @app.post("/api/ai/test")
 async def test_ai_connection(req: AIRequest, user=Depends(_current_user)):
+    _consume_quota(user, "ai_requests", 1)
     model = req.model or ai_client.default_model()
     try:
         res = await ai_client.generate(
@@ -672,6 +712,7 @@ def download_history_file(filename: str, user=Depends(_current_user)):
 
 @app.post("/api/ai/generate")
 async def ai_generate(req: AIRequest, user=Depends(_current_user)):
+    _consume_quota(user, "ai_requests", 1)
     system_prompts = {
         "script_writer": "Bạn là biên kịch chuyên nghiệp. Hãy viết kịch bản lời bình tự nhiên, có nhịp điệu và đánh dấu *từ nhấn* hợp lý.",
         "voice_director": "Bạn là AI Voice Director. Hãy phân tích văn bản và đề xuất giọng vùng miền (Bắc/Trung/Nam), tốc độ, cao độ và cách nhấn nhá chi tiết.",
@@ -744,6 +785,8 @@ def get_job_status(job_id: str, user=Depends(_current_user)):
 async def create_dialogue(req: DialogueRequest, user=Depends(_current_user)):
     if not req.lines:
         raise HTTPException(status_code=400, detail="Danh sách thoại trống.")
+    _consume_quota(user, "tts_characters", sum(len(line.text) for line in req.lines))
+    _consume_quota(user, "render_jobs", 1)
     temp_parts = []
     for line in req.lines:
         tmp_path = os.path.join(OUTPUT_DIR, f"{uuid.uuid4().hex}.mp3")
@@ -766,6 +809,12 @@ async def create_dialogue(req: DialogueRequest, user=Depends(_current_user)):
 
 @app.post("/api/batch")
 async def batch_generate(req: BatchRequest, user=Depends(_current_user)):
+    items_to_render = [item for item in req.items if item.strip()]
+    if not items_to_render:
+        raise HTTPException(status_code=400, detail="Danh sách văn bản trống.")
+    _consume_quota(user, "tts_characters", sum(len(item) for item in items_to_render))
+    _consume_quota(user, "render_jobs", len(items_to_render))
+
     async def _run(job_id: str):
         outputs = []
         items = [t for t in req.items if t.strip()]
@@ -793,6 +842,7 @@ async def audio_edit(
     export_format: str = Form("mp3"),
     user=Depends(_current_user),
 ):
+    _consume_quota(user, "render_jobs", 1)
     in_path = await _save_validated_upload(audio_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, "edit")
     ext = "wav" if export_format == "wav" else "mp3"
     out_path = os.path.join(OUTPUT_DIR, f"edited_{uuid.uuid4().hex}.{ext}")
@@ -832,6 +882,7 @@ async def audio_mix(
     preset: str = Form("podcast"),
     user=Depends(_current_user),
 ):
+    _consume_quota(user, "render_jobs", 1)
     v_path = await _save_validated_upload(voice_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, "mix_v")
     b_path = await _save_validated_upload(bgm_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, "mix_b")
     out_path = os.path.join(OUTPUT_DIR, f"mixed_{uuid.uuid4().hex}.mp3")
@@ -847,6 +898,7 @@ async def video_sync(
     audio_file: UploadFile = File(...),
     user=Depends(_current_user),
 ):
+    _consume_quota(user, "render_jobs", 1)
     vid_path = await _save_validated_upload(video_file, ALLOWED_VIDEO_EXTS, MAX_VIDEO_BYTES, "vs_vid")
     aud_path = await _save_validated_upload(audio_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, "vs_aud")
     out_path = os.path.join(OUTPUT_DIR, f"synced_{uuid.uuid4().hex}.mp4")

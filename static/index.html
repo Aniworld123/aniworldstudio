@@ -218,6 +218,11 @@
       <option value="en">🇺🇸 English</option>
     </select>
     <div class="status-pill"><span class="dot"></span> Neural Engine Ready</div>
+    <div id="account_usage_panel" style="margin:0.8rem 0 1rem;padding:0.75rem;border:1px solid var(--border);border-radius:10px;background:rgba(255,255,255,0.72);font-size:0.78rem;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;"><strong id="account_plan_name">Gói FREE</strong><button onclick="loadAccountUsage()" style="border:0;background:transparent;color:var(--accent2);cursor:pointer;">↻</button></div>
+      <div id="account_usage_rows" style="margin-top:0.45rem;color:var(--muted);">Đang tải hạn mức...</div>
+      <div id="account_plan_hint" style="margin-top:0.5rem;color:var(--accent);">Nâng cấp Pro: liên hệ quản trị viên</div>
+    </div>
 
     <div id="nav_voice">
       <div class="nav-group">🎙️ VOICE STUDIO</div>
@@ -829,6 +834,7 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
           if (document.getElementById('launcher_admin_btn')) launcher_admin_btn.style.display = 'inline-block';
         }
         auth_gate.style.display = 'none';
+        loadAccountUsage();
       } catch (e) {
         auth_msg.innerText = 'Lỗi kết nối: ' + e.message;
       }
@@ -849,6 +855,7 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
           localStorage.setItem('aniworld_user', current.username);
           localStorage.setItem('aniworld_role', current.role);
           auth_gate.style.display = 'none';
+        loadAccountUsage();
           if (current.role === 'admin') {
             nav_admin_btn.style.display = 'block';
             launcher_admin_btn.style.display = 'inline-block';
@@ -868,9 +875,21 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
         return;
       }
       admin_users_list.innerHTML = data.map(u =>
-        `<div class="list-item"><span><strong>${u.username}</strong> <span class="badge">${u.role}</span> ${u.is_locked ? '<span class="badge" style="color:#dc2626">Đã khóa</span>' : ''}<br><small style="color:var(--muted)">Tạo lúc: ${u.created_at}</small></span><span style="display:flex;gap:6px;align-items:center;"><span class="badge">AI: ${u.ai_usage}/${u.ai_quota || 50}</span><button class="btn btn-sec" style="margin:0;padding:0.25rem 0.6rem;font-size:0.78rem;" onclick="toggleUserLock('${u.username}')">${u.is_locked ? 'Mở khóa' : 'Khóa'}</button></span></div>`
+        `<div class="list-item"><span><strong>${u.username}</strong> <span class="badge">${u.role}</span> <span class="badge">${(u.plan || 'free').toUpperCase()}</span> ${u.is_locked ? '<span class="badge" style="color:#dc2626">Đã khóa</span>' : ''}<br><small style="color:var(--muted)">Tạo lúc: ${u.created_at}</small></span><span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;"><select aria-label="Gói tài khoản" onchange="setUserPlan('${u.username}', this.value)" style="width:auto;margin:0;padding:0.25rem;font-size:0.78rem;"><option value="free" ${(u.plan || 'free') === 'free' ? 'selected' : ''}>Free</option><option value="pro" ${u.plan === 'pro' ? 'selected' : ''}>Pro</option></select><button class="btn btn-sec" style="margin:0;padding:0.25rem 0.6rem;font-size:0.78rem;" onclick="toggleUserLock('${u.username}')">${u.is_locked ? 'Mở khóa' : 'Khóa'}</button></span></div>`
       ).join('') || 'Chưa có tài khoản nào.';
     }
+    async function setUserPlan(u, plan) {
+      const res = await fetch('/api/admin/users/' + encodeURIComponent(u) + '/plan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ plan })
+      });
+      const data = await res.json();
+      if (!res.ok) return showToast(data.detail || 'Không thể cập nhật gói');
+      loadAdminUsers();
+      showToast('Đã chuyển ' + u + ' sang gói ' + plan.toUpperCase());
+    }
+
     async function toggleUserLock(u) {
       const res = await fetch('/api/admin/user/toggle-lock?username=' + encodeURIComponent(u), {
         method: 'POST',
@@ -1368,11 +1387,33 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       if (id === 'cloning') loadClones();
     }
 
+    async function loadAccountUsage() {
+      const panel = document.getElementById('account_usage_panel');
+      if (!panel || !sessionStorage.getItem('aniworld_token')) return;
+      try {
+        const res = await fetch('/api/account/usage');
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Không tải được hạn mức');
+        document.getElementById('account_plan_name').innerText = 'GÓI ' + data.plan.toUpperCase();
+        const labels = { ai_requests: 'AI', tts_characters: 'TTS (ký tự)', render_jobs: 'Render' };
+        document.getElementById('account_usage_rows').innerHTML = Object.keys(labels).map(key => {
+          const limit = data.limits[key], used = data.used[key];
+          if (limit < 0) return '<div style="margin:0.25rem 0;">' + labels[key] + ': Không giới hạn</div>';
+          const pct = Math.min(100, Math.round((used / Math.max(1, limit)) * 100));
+          return '<div style="margin:0.35rem 0;"><div style="display:flex;justify-content:space-between;"><span>' + labels[key] + '</span><strong>' + Number(used).toLocaleString() + '/' + Number(limit).toLocaleString() + '</strong></div><div style="height:5px;background:#e2e8f0;border-radius:5px;overflow:hidden;"><div style="height:5px;width:' + pct + '%;background:var(--accent2);"></div></div></div>';
+        }).join('');
+        document.getElementById('account_plan_hint').innerText = data.plan === 'free' ? 'Nâng cấp Pro: liên hệ quản trị viên' : 'Hạn mức làm mới: ' + new Date(data.reset_at).toLocaleDateString();
+      } catch (e) {
+        document.getElementById('account_usage_rows').innerText = e.message;
+      }
+    }
+
     window.onload = () => {
       // Dọn key cũ của các provider đã bỏ (Google/Claude/GPT) khỏi trình duyệt
       ['google','claude','gpt','fosta'].forEach(p => localStorage.removeItem('api_key_' + p));
       ['fosta_url','fosta_model'].forEach(k => localStorage.removeItem(k));
       loadModels();
+      loadAccountUsage();
     };
 
     function toggleLangMode() {

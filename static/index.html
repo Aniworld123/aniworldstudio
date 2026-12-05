@@ -648,11 +648,23 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       const data = await res.json();
       if (!res.ok) { auth_msg.innerText = data.detail || 'Lỗi xác thực'; return; }
       localStorage.setItem('aniworld_user', data.username);
+      localStorage.setItem('aniworld_role', data.role || 'user');
+      if (data.role === 'admin') nav_admin_btn.style.display = 'block';
       auth_gate.style.display = 'none';
     }
 
     if (localStorage.getItem('aniworld_user')) {
-      document.addEventListener('DOMContentLoaded', () => { auth_gate.style.display = 'none'; });
+      document.addEventListener('DOMContentLoaded', () => {
+        auth_gate.style.display = 'none';
+        if (localStorage.getItem('aniworld_role') === 'admin') nav_admin_btn.style.display = 'block';
+      });
+    }
+
+    async function loadAdminUsers() {
+      const data = await (await fetch('/api/admin/users')).json();
+      admin_users_list.innerHTML = data.map(u =>
+        `<div class="list-item"><span><strong>${u.username}</strong> <span class="badge">${u.role}</span><br><small style="color:var(--muted)">Tạo lúc: ${u.created_at}</small></span><span class="badge">AI Usage: ${u.ai_usage}</span></div>`
+      ).join('') || 'Chưa có tài khoản nào.';
     }
 
     function enterStudio(tabId) {
@@ -804,6 +816,7 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       if (id === 'library') loadVoices();
       if (id === 'dict') loadDict();
       if (id === 'projects') loadProjects();
+      if (id === 'admin_panel') loadAdminUsers();
       if (id === 'cloning') loadClones();
     }
 

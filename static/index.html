@@ -736,6 +736,45 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
   </div>
 
   <script>
+    // Chống XSS: mọi dữ liệu từ server/người dùng phải qua escapeHtml trước khi chèn vào innerHTML.
+    function escapeHtml(v) {
+      return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    // Tự gắn token đăng nhập vào mọi request /api/ và đưa về màn hình đăng nhập khi phiên hết hạn.
+    const _rawFetch = window.fetch.bind(window);
+    window.fetch = async (url, opts = {}) => {
+      const path = typeof url === 'string' ? url : url.url;
+      const isApi = path.startsWith('/api/');
+      if (isApi) {
+        const headers = new Headers(opts.headers || {});
+        const token = localStorage.getItem('aniworld_token');
+        if (token) headers.set('X-Auth-Token', token);
+        opts = { ...opts, headers };
+      }
+      const res = await _rawFetch(url, opts);
+      // Chỉ báo "hết hạn" khi thật sự đang có phiên; khách chưa đăng nhập thì màn hình đăng nhập đã hiện sẵn.
+      if (isApi && res.status === 401 && !path.startsWith('/api/auth/') && localStorage.getItem('aniworld_token')) {
+        forceLogout('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
+      }
+      return res;
+    };
+
+    function forceLogout(message) {
+      ['aniworld_user', 'aniworld_role', 'aniworld_token'].forEach(k => localStorage.removeItem(k));
+      if (document.getElementById('nav_admin_btn')) nav_admin_btn.style.display = 'none';
+      if (document.getElementById('launcher_admin_btn')) launcher_admin_btn.style.display = 'none';
+      auth_gate.style.display = 'flex';
+      studio_launcher.style.display = 'flex';
+      if (message) auth_msg.innerText = message;
+    }
+
+    function applyRole(role) {
+      const isAdmin = role === 'admin';
+      if (document.getElementById('nav_admin_btn')) nav_admin_btn.style.display = isAdmin ? 'block' : 'none';
+      if (document.getElementById('launcher_admin_btn')) launcher_admin_btn.style.display = isAdmin ? 'inline-block' : 'none';
+    }
+
     function showToast(msg) {
       const t = document.getElementById('toast_box');
       if (!t) return;
@@ -778,10 +817,7 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
     }
 
     function doSignOut() {
-      localStorage.removeItem('aniworld_user');
-      localStorage.removeItem('aniworld_role');
-      auth_gate.style.display = 'flex';
-      studio_launcher.style.display = 'flex';
+      forceLogout('');
     }
 
     async function doAuth(mode) {
@@ -796,36 +832,63 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
         if (!res.ok) { auth_msg.innerText = data.detail || 'Lỗi xác thực'; return; }
         localStorage.setItem('aniworld_user', data.username);
         localStorage.setItem('aniworld_role', data.role || 'user');
-        if (data.role === 'admin') {
-          if (document.getElementById('nav_admin_btn')) nav_admin_btn.style.display = 'block';
-          if (document.getElementById('launcher_admin_btn')) launcher_admin_btn.style.display = 'inline-block';
-        }
+        localStorage.setItem('aniworld_token', data.token);
+        applyRole(data.role);
+        auth_pass.value = '';
+        auth_msg.innerText = '';
         auth_gate.style.display = 'none';
+        loadModels();
+        loadHistory();
       } catch (e) {
         auth_msg.innerText = 'Lỗi kết nối: ' + e.message;
       }
     }
 
-    if (localStorage.getItem('aniworld_user')) {
-      document.addEventListener('DOMContentLoaded', () => {
-        auth_gate.style.display = 'none';
-        if (localStorage.getItem('aniworld_role') === 'admin') {
-          nav_admin_btn.style.display = 'block';
-          launcher_admin_btn.style.display = 'inline-block';
+    // Phiên cũ (chưa có token) phải đăng nhập lại; phiên có token thì hỏi server quyền thật của tài khoản.
+    document.addEventListener('DOMContentLoaded', async () => {
+      if (!localStorage.getItem('aniworld_token')) {
+        if (localStorage.getItem('aniworld_user')) forceLogout('Vui lòng đăng nhập lại để tiếp tục.');
+        return;
+      }
+      auth_gate.style.display = 'none';
+      applyRole(localStorage.getItem('aniworld_role'));
+      try {
+        const res = await fetch('/api/auth/me');
+        if (res.ok) {
+          const me = await res.json();
+          localStorage.setItem('aniworld_role', me.role);
+          applyRole(me.role);
+        } else if (res.status === 403) {
+          forceLogout((await res.json()).detail);
         }
-      });
-    }
+      } catch (e) { /* mất mạng: giữ nguyên giao diện */ }
+    });
 
     async function loadAdminUsers() {
-      const data = await (await fetch('/api/admin/users')).json();
-      admin_users_list.innerHTML = data.map(u =>
-        `<div class="list-item"><span><strong>${u.username}</strong> <span class="badge">${u.role}</span> ${u.is_locked ? '<span class="badge" style="color:#dc2626">Đã khóa</span>' : ''}<br><small style="color:var(--muted)">Tạo lúc: ${u.created_at}</small></span><span style="display:flex;gap:6px;align-items:center;"><span class="badge">AI: ${u.ai_usage}/${u.ai_quota || 50}</span><button class="btn btn-sec" style="margin:0;padding:0.25rem 0.6rem;font-size:0.78rem;" onclick="toggleUserLock('${u.username}')">${u.is_locked ? 'Mở khóa' : 'Khóa'}</button></span></div>`
-      ).join('') || 'Chưa có tài khoản nào.';
+      const res = await fetch('/api/admin/users');
+      const data = await res.json();
+      if (!res.ok) { admin_users_list.innerText = data.detail || 'Không tải được danh sách tài khoản.'; return; }
+      const btnStyle = 'margin:0;padding:0.25rem 0.6rem;font-size:0.78rem;';
+      admin_users_list.innerHTML = data.map(u => {
+        const name = escapeHtml(u.username);
+        return `<div class="list-item"><span><strong>${name}</strong> <span class="badge">${escapeHtml(u.role)}</span> ${u.is_locked ? '<span class="badge" style="color:#dc2626">Đã khóa</span>' : ''}<br><small style="color:var(--muted)">Tạo lúc: ${escapeHtml(u.created_at)}</small></span><span style="display:flex;gap:6px;align-items:center;"><span class="badge">AI: ${Number(u.ai_usage)}/${Number(u.ai_quota)}</span><button class="btn btn-sec" style="${btnStyle}" data-user="${name}" onclick="resetUserUsage(this.dataset.user)">Reset AI</button><button class="btn btn-sec" style="${btnStyle}" data-user="${name}" onclick="toggleUserLock(this.dataset.user)">${u.is_locked ? 'Mở khóa' : 'Khóa'}</button></span></div>`;
+      }).join('') || 'Chưa có tài khoản nào.';
     }
     async function toggleUserLock(u) {
-      await fetch('/api/admin/user/toggle-lock?username=' + encodeURIComponent(u), { method: 'POST' });
+      const res = await fetch('/api/admin/user/toggle-lock?username=' + encodeURIComponent(u), { method: 'POST' });
+      if (!res.ok) return showToast('❌ ' + ((await res.json()).detail || 'Không cập nhật được'));
       loadAdminUsers();
       showToast('Đã cập nhật trạng thái tài khoản ' + u);
+    }
+    async function resetUserUsage(u) {
+      const res = await fetch('/api/admin/user/quota', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ username: u, reset_usage: true })
+      });
+      if (!res.ok) return showToast('❌ ' + ((await res.json()).detail || 'Không cập nhật được'));
+      loadAdminUsers();
+      showToast('Đã reset lượt AI của ' + u);
     }
 
     function setChatMode(mode, btn) {
@@ -1209,7 +1272,7 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
     async function sendFloatChat() {
       const msg = float_chat_input.value.trim();
       if (!msg) return;
-      float_chat_box.innerHTML += `<div style="margin-top:6px;"><strong>👤 Bạn:</strong> ${msg}</div>`;
+      float_chat_box.innerHTML += `<div style="margin-top:6px;"><strong>👤 Bạn:</strong> ${escapeHtml(msg)}</div>`;
       float_chat_input.value = '';
       float_chat_box.scrollTop = float_chat_box.scrollHeight;
       const res = await fetch('/api/chat', {
@@ -1218,7 +1281,7 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
         body: JSON.stringify({ message: msg, model: float_chat_model.value })
       });
       const data = await res.json();
-      float_chat_box.innerHTML += `<div style="margin-top:6px;color:#1e40af;"><strong>🤖 AI (${data.source || 'AI'}):</strong> ${(data.reply || data.detail || '').replace(/\n/g, '<br>')}</div>`;
+      float_chat_box.innerHTML += `<div style="margin-top:6px;color:#1e40af;"><strong>🤖 AI (${escapeHtml(data.source || 'AI')}):</strong> ${escapeHtml(data.reply || data.detail || '').replace(/\n/g, '<br>')}</div>`;
       float_chat_box.scrollTop = float_chat_box.scrollHeight;
     }
     async function generateVoiceFromScript() {
@@ -1277,7 +1340,7 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       const saved = localStorage.getItem('ai_model');
       selects.forEach(sel => {
         const current = sel.value || saved || def;
-        sel.innerHTML = models.map(m => `<option value="${m}">${m}</option>`).join('')
+        sel.innerHTML = models.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('')
           + '<option value="offline">Offline AI (Nội bộ - Không cần mạng)</option>';
         sel.value = [...models, 'offline'].includes(current) ? current : (models.length ? def : 'offline');
       });
@@ -1294,10 +1357,13 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
     });
 
     async function loadHistory() {
-      const data = await (await fetch('/api/history')).json();
-      const html = data.map(h =>
-        `<div class="list-item"><span><strong>${h.voice_id}</strong> — ${h.text_preview}... <small style="color:var(--muted)">(${h.created_at})</small></span><span style="display:flex;gap:6px;"><button class="btn btn-sec" style="margin:0;padding:0.25rem 0.6rem;font-size:0.8rem;" onclick="tts_player.src='/api/history/file/${h.filename}';tts_player.style.display='block';tts_player.play();">Nghe lại</button><a class="badge" href="/api/history/file/${h.filename}" download>Tải về</a></span></div>`
-      ).join('') || 'Chưa có file nào được tạo.';
+      const res = await fetch('/api/history');
+      if (!res.ok) return;
+      const data = await res.json();
+      const html = data.map(h => {
+        const url = escapeHtml('/api/history/file/' + encodeURIComponent(h.filename));
+        return `<div class="list-item"><span><strong>${escapeHtml(h.voice_id)}</strong> — ${escapeHtml(h.text_preview)}... <small style="color:var(--muted)">(${escapeHtml(h.created_at)})</small></span><span style="display:flex;gap:6px;"><button class="btn btn-sec" style="margin:0;padding:0.25rem 0.6rem;font-size:0.8rem;" data-url="${url}" onclick="tts_player.src=this.dataset.url;tts_player.style.display='block';tts_player.play();">Nghe lại</button><a class="badge" href="${url}" download>Tải về</a></span></div>`;
+      }).join('') || 'Chưa có file nào được tạo.';
       if (document.getElementById('history_list')) history_list.innerHTML = html;
       if (document.getElementById('tts_history_list')) tts_history_list.innerHTML = html;
     }
@@ -1319,7 +1385,7 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       // Dọn key cũ của các provider đã bỏ (Google/Claude/GPT) khỏi trình duyệt
       ['google','claude','gpt','fosta'].forEach(p => localStorage.removeItem('api_key_' + p));
       ['fosta_url','fosta_model'].forEach(k => localStorage.removeItem(k));
-      loadModels();
+      if (localStorage.getItem('aniworld_token')) loadModels();
     };
 
     function toggleLangMode() {
@@ -1360,7 +1426,7 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
     async function loadVoices() {
       const data = await (await fetch('/api/voices')).json();
       voice_list.innerHTML = Object.values(data).map(v =>
-        `<div class="list-item"><div><strong>${v.name}</strong><br><small style="color:#94a3b8">${v.description}</small></div><span class="badge">${v.id}</span></div>`
+        `<div class="list-item"><div><strong>${escapeHtml(v.name)}</strong><br><small style="color:#94a3b8">${escapeHtml(v.description)}</small></div><span class="badge">${escapeHtml(v.id)}</span></div>`
       ).join('');
     }
 
@@ -1380,13 +1446,16 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
     }
 
     async function loadDict() {
-      const data = await (await fetch('/api/dictionary')).json();
+      const res = await fetch('/api/dictionary');
+      if (!res.ok) return;
+      const data = await res.json();
       dict_list.innerHTML = Object.entries(data).map(([k, v]) =>
-        `<div class="list-item"><span><strong>${k}</strong> &rarr; ${v}</span><button class="btn btn-sec" style="margin:0;padding:0.3rem 0.6rem" onclick="delDict('${k}')">Xóa</button></div>`
+        `<div class="list-item"><span><strong>${escapeHtml(k)}</strong> &rarr; ${escapeHtml(v)}</span><button class="btn btn-sec" style="margin:0;padding:0.3rem 0.6rem" data-word="${escapeHtml(k)}" onclick="delDict(this.dataset.word)">Xóa</button></div>`
       ).join('');
     }
     async function addDict() {
-      await fetch('/api/dictionary', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({word: dict_word.value, pronunciation: dict_pron.value}) });
+      const res = await fetch('/api/dictionary', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({word: dict_word.value, pronunciation: dict_pron.value}) });
+      if (!res.ok) return alert((await res.json()).detail || 'Không lưu được từ điển');
       dict_word.value = ''; dict_pron.value = ''; loadDict();
     }
     async function delDict(w) { await fetch('/api/dictionary/' + encodeURIComponent(w), { method:'DELETE' }); loadDict(); }
@@ -1413,8 +1482,10 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       loadClones();
     }
     async function loadClones() {
-      const data = await (await fetch('/api/voice-clone')).json();
-      clone_list.innerHTML = data.map(f => `<div class="list-item"><span>${f}</span><span class="badge">Saved</span></div>`).join('') || 'Chưa có mẫu giọng nào.';
+      const res = await fetch('/api/voice-clone');
+      if (!res.ok) return;
+      const data = await res.json();
+      clone_list.innerHTML = data.map(f => `<div class="list-item"><span>${escapeHtml(f)}</span><span class="badge">Saved</span></div>`).join('') || 'Chưa có mẫu giọng nào.';
     }
 
     async function runDialogue() {
@@ -1471,11 +1542,14 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
     }
 
     async function loadProjects() {
-      const data = await (await fetch('/api/projects')).json();
-      proj_list.innerHTML = data.map(p => `<div class="list-item"><span><strong>${p.name}</strong> (${p.id})</span><span class="badge">${p.versions_count} phiên bản</span></div>`).join('') || 'Chưa có dự án nào.';
+      const res = await fetch('/api/projects');
+      if (!res.ok) return;
+      const data = await res.json();
+      proj_list.innerHTML = data.map(p => `<div class="list-item"><span><strong>${escapeHtml(p.name)}</strong> (${escapeHtml(p.id)})</span><span class="badge">${Number(p.versions_count)} phiên bản</span></div>`).join('') || 'Chưa có dự án nào.';
     }
     async function saveProject() {
-      await fetch('/api/projects', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ project_id: proj_id.value, name: proj_name.value, payload: { text: tts_text.value, voice: tts_voice.value, age: tts_age.value } }) });
+      const res = await fetch('/api/projects', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ project_id: proj_id.value, name: proj_name.value, payload: { text: tts_text.value, voice: tts_voice.value, age: tts_age.value } }) });
+      if (!res.ok) return alert((await res.json()).detail || 'Không lưu được dự án');
       loadProjects();
     }
     async function sendChat() {
@@ -1518,7 +1592,7 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
         }
       } catch (e) {
         const el = document.getElementById(loadId);
-        if (el) el.innerHTML = `<span style="color:#dc2626;">❌ Lỗi kết nối AI: ${e.message}</span>`;
+        if (el) el.innerHTML = `<span style="color:#dc2626;">❌ Lỗi kết nối AI: ${escapeHtml(e.message)}</span>`;
       }
       box.scrollTop = box.scrollHeight;
     }

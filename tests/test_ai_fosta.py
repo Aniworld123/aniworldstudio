@@ -1,12 +1,8 @@
 """Test phần AI (chỉ Fosta) — giả lập Fosta, không gọi mạng."""
 import httpx
 import pytest
-from fastapi.testclient import TestClient
-
 import app as app_module
 from vn_voice.ai_providers import AIProviderClient, _parse_json_lenient, fosta_base_url
-
-client = TestClient(app_module.app)
 
 
 def test_fosta_base_url_normalizes():
@@ -45,46 +41,47 @@ def fake_fosta(monkeypatch):
     return seen
 
 
-def test_models_endpoint_lists_fosta_models(fake_fosta):
-    res = client.get("/api/ai/models")
+def test_models_endpoint_lists_fosta_models(client, user_headers, fake_fosta):
+    res = client.get("/api/ai/models", headers=user_headers)
     assert res.status_code == 200
     assert res.json()["models"] == ["gpt-6.2-sol", "claude-sonnet-5"]
     assert res.json()["default"] in res.json()["models"]
 
 
-def test_generate_uses_selected_model(fake_fosta):
-    res = client.post("/api/ai/generate", json={"model": "claude-sonnet-5", "prompt": "Chào", "mode": "script_writer"})
+def test_generate_uses_selected_model(client, user_headers, fake_fosta):
+    res = client.post("/api/ai/generate", json={"model": "claude-sonnet-5", "prompt": "Chào", "mode": "script_writer"}, headers=user_headers)
     assert res.status_code == 200
     assert res.json() == {"result": "Xin chào từ claude-sonnet-5", "model": "claude-sonnet-5"}
     assert fake_fosta[-1].headers["authorization"] == "Bearer test-key"
 
 
-def test_client_cannot_redirect_key_to_other_url(fake_fosta):
+def test_client_cannot_redirect_key_to_other_url(client, user_headers, fake_fosta):
     client.post(
         "/api/ai/generate",
         json={"model": "gpt-6.2-sol", "prompt": "x", "api_url": "https://evil.example/v1", "api_key": "x"},
+        headers=user_headers,
     )
     assert all(r.url.host != "evil.example" for r in fake_fosta)
 
 
-def test_offline_model_skips_fosta(fake_fosta):
-    res = client.post("/api/ai/generate", json={"model": "offline", "prompt": "Chào", "mode": "script_writer"})
+def test_offline_model_skips_fosta(client, user_headers, fake_fosta):
+    res = client.post("/api/ai/generate", json={"model": "offline", "prompt": "Chào", "mode": "script_writer"}, headers=user_headers)
     assert res.status_code == 200
     assert res.json()["model"] == "offline"
     assert fake_fosta == []
 
 
-def test_generate_falls_back_with_error_when_no_key(monkeypatch):
+def test_generate_falls_back_with_error_when_no_key(client, user_headers, monkeypatch):
     monkeypatch.delenv("FOSTA_API_KEY", raising=False)
     monkeypatch.setattr(app_module, "ai_client", AIProviderClient(api_key=""))
-    res = client.post("/api/ai/generate", json={"model": "gpt-6.2-sol", "prompt": "Chào"})
+    res = client.post("/api/ai/generate", json={"model": "gpt-6.2-sol", "prompt": "Chào"}, headers=user_headers)
     assert res.status_code == 200
     assert res.json()["fallback"] is True
     assert "FOSTA_API_KEY" in res.json()["error"]
 
 
-def test_ai_status_hides_key(monkeypatch):
+def test_ai_status_hides_key(client, user_headers, monkeypatch):
     monkeypatch.setattr(app_module, "ai_client", AIProviderClient(api_key="secret-key"))
-    data = client.get("/api/ai/status").json()
+    data = client.get("/api/ai/status", headers=user_headers).json()
     assert data["fosta_configured"] is True
     assert "secret-key" not in str(data)

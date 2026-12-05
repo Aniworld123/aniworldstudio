@@ -656,21 +656,25 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
 
   <script>
     async function doAuth(mode) {
-      auth_msg.innerText = '';
-      const res = await fetch('/api/auth/' + mode, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ username: auth_user.value, password: auth_pass.value })
-      });
-      const data = await res.json();
-      if (!res.ok) { auth_msg.innerText = data.detail || 'Lỗi xác thực'; return; }
-      localStorage.setItem('aniworld_user', data.username);
-      localStorage.setItem('aniworld_role', data.role || 'user');
-      if (data.role === 'admin') {
-        nav_admin_btn.style.display = 'block';
-        launcher_admin_btn.style.display = 'inline-block';
+      auth_msg.innerText = 'Đang xử lý...';
+      try {
+        const res = await fetch('/api/auth/' + mode, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ username: auth_user.value.trim(), password: auth_pass.value })
+        });
+        const data = await res.json();
+        if (!res.ok) { auth_msg.innerText = data.detail || 'Lỗi xác thực'; return; }
+        localStorage.setItem('aniworld_user', data.username);
+        localStorage.setItem('aniworld_role', data.role || 'user');
+        if (data.role === 'admin') {
+          if (document.getElementById('nav_admin_btn')) nav_admin_btn.style.display = 'block';
+          if (document.getElementById('launcher_admin_btn')) launcher_admin_btn.style.display = 'inline-block';
+        }
+        auth_gate.style.display = 'none';
+      } catch (e) {
+        auth_msg.innerText = 'Lỗi kết nối: ' + e.message;
       }
-      auth_gate.style.display = 'none';
     }
 
     if (localStorage.getItem('aniworld_user')) {

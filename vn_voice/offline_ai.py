@@ -131,9 +131,32 @@ class OfflineVoiceAI:
             f"nam_nam | Tuyệt vời! Mình đã chuẩn bị sẵn chiến lược *tối ưu nhất* cho lĩnh vực này rồi."
         )
 
+    def generate_article(self, prompt: str) -> str:
+        topic = prompt.strip() or "xu hướng công nghệ mới"
+        return (
+            f"# {topic.upper()}\n\n"
+            f"## 1. Mở đầu\nTrong bối cảnh hiện nay, **{topic}** đang trở thành chủ đề được quan tâm hàng đầu.\n\n"
+            f"## 2. Giá trị cốt lõi\n- Tối ưu hiệu suất và tiết kiệm thời gian.\n- Dễ dàng áp dụng vào thực tế.\n\n"
+            f"## 3. Kết luận\nĐầu tư vào *{topic}* ngay hôm nay là bước đi chiến lược bền vững."
+        )
+
+    def generate_research(self, prompt: str) -> str:
+        topic = prompt.strip() or "thị trường mục tiêu"
+        return (
+            f"[BÁO CÁO NGHIÊN CỨU OFFLINE — {topic.upper()}]\n"
+            f"- Tổng quan: Chủ đề '{topic}' có mức độ tăng trưởng ổn định.\n"
+            f"- Điểm mạnh (Strengths): Tính ứng dụng cao, nhu cầu thị trường lớn.\n"
+            f"- Thách thức (Challenges): Cần tối ưu trải nghiệm người dùng và chi phí.\n"
+            f"- Khuyến nghị: Tập trung vào chất lượng cốt lõi và đo lường định kỳ."
+        )
+
     def process(self, mode: str, prompt: str) -> str:
         if mode == "voice_director":
             return self.direct_voice(prompt)
         elif mode == "dialogue":
             return self.generate_dialogue(prompt)
+        elif mode == "article":
+            return self.generate_article(prompt)
+        elif mode == "research":
+            return self.generate_research(prompt)
         return self.generate_script(prompt)

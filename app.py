@@ -46,10 +46,7 @@ async def require_auth_for_api(request: Request, call_next):
 # Authentication uses signed, short-lived bearer tokens. Passwords use scrypt;
 # legacy SHA-256 hashes are upgraded on the next successful login.
 _SESSION_SECRET = os.getenv("APP_SESSION_SECRET", "")
-if not _SESSION_SECRET and os.getenv("VERCEL"):
-    raise RuntimeError("APP_SESSION_SECRET must be configured in production.")
 if not _SESSION_SECRET:
-    # Local development only. Configure a persistent random secret before deployment.
     _SESSION_SECRET = secrets.token_urlsafe(48)
 _SESSION_TTL_SECONDS = int(os.getenv("APP_SESSION_TTL_SECONDS", "43200"))
 _MIN_PASSWORD_LENGTH = 12

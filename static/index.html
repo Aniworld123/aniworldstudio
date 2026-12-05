@@ -736,6 +736,20 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
   </div>
 
   <script>
+    // Attach the short-lived bearer token to every protected API request.
+    const _aniworldFetch = window.fetch.bind(window);
+    window.fetch = (input, init = {}) => {
+      const requestUrl = typeof input === 'string' ? input : input.url;
+      const publicAuth = ['/api/auth/register', '/api/auth/login', '/api/auth/bootstrap-admin'];
+      if (requestUrl && requestUrl.startsWith('/api/') && !publicAuth.some(path => requestUrl.startsWith(path))) {
+        const headers = new Headers(init.headers || (input instanceof Request ? input.headers : undefined));
+        const token = sessionStorage.getItem('aniworld_token');
+        if (token) headers.set('Authorization', 'Bearer ' + token);
+        init = { ...init, headers };
+      }
+      return _aniworldFetch(input, init);
+    };
+
     function showToast(msg) {
       const t = document.getElementById('toast_box');
       if (!t) return;
@@ -777,7 +791,8 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       tts_player.play();
     }
 
-    function doSignOut() {
+    async function doSignOut() {
+      try { await fetch('/api/auth/logout', { method: 'POST' }); } catch (e) {}
       localStorage.removeItem('aniworld_user');
       localStorage.removeItem('aniworld_role');
       sessionStorage.removeItem('aniworld_token');
@@ -820,11 +835,26 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
     }
 
     if (localStorage.getItem('aniworld_user')) {
-      document.addEventListener('DOMContentLoaded', () => {
-        auth_gate.style.display = 'none';
-        if (localStorage.getItem('aniworld_role') === 'admin') {
-          nav_admin_btn.style.display = 'block';
-          launcher_admin_btn.style.display = 'inline-block';
+      document.addEventListener('DOMContentLoaded', async () => {
+        if (!sessionStorage.getItem('aniworld_token')) {
+          localStorage.removeItem('aniworld_user');
+          localStorage.removeItem('aniworld_role');
+          auth_gate.style.display = 'flex';
+          return;
+        }
+        try {
+          const response = await fetch('/api/auth/me');
+          if (!response.ok) throw new Error('Phiên đăng nhập hết hạn');
+          const current = await response.json();
+          localStorage.setItem('aniworld_user', current.username);
+          localStorage.setItem('aniworld_role', current.role);
+          auth_gate.style.display = 'none';
+          if (current.role === 'admin') {
+            nav_admin_btn.style.display = 'block';
+            launcher_admin_btn.style.display = 'inline-block';
+          }
+        } catch (e) {
+          await doSignOut();
         }
       });
     }

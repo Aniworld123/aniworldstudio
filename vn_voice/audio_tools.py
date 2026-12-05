@@ -63,7 +63,7 @@ def concat_audio_ffmpeg(input_paths: List[str], output_path: str) -> str:
     with open(list_file, "w", encoding="utf-8") as f:
         for path in input_paths:
             abs_path = os.path.abspath(path).replace("'", "'\\''")
-            f.write(f"file '{abs_path}'\\n")
+            f.write(f"file '{abs_path}'\n")
 
     try:
         cmd = [

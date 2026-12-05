@@ -1395,6 +1395,39 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       await fetch('/api/projects', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ project_id: proj_id.value, name: proj_name.value, payload: { text: tts_text.value, voice: tts_voice.value, age: tts_age.value } }) });
       loadProjects();
     }
+    async function sendChat() {
+      const inp = document.getElementById('chat_input');
+      const box = document.getElementById('chat_messages');
+      const msg = (inp ? inp.value : '').trim();
+      if (!msg || !box) return;
+      const mode = document.getElementById('main_chat_mode')?.value || 'chat';
+      const model = document.getElementById('main_chat_model')?.value || 'gpt-4o-mini';
+      inp.value = '';
+      if (box.innerText.includes('Chọn chủ đề hoặc nhập yêu cầu')) box.innerHTML = '';
+      box.innerHTML += `<div style="margin-bottom:0.8rem;text-align:right;"><span style="display:inline-block;background:#4f46e5;color:#fff;padding:0.55rem 0.9rem;border-radius:12px 12px 2px 12px;max-width:85%;text-align:left;">${msg.replace(/</g,'&lt;')}</span></div>`;
+      const loadId = 'chat_load_' + Date.now();
+      box.innerHTML += `<div id="${loadId}" style="margin-bottom:0.8rem;color:var(--muted);font-style:italic;">⏳ AI đang suy nghĩ...</div>`;
+      box.scrollTop = box.scrollHeight;
+      try {
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: msg, mode, model })
+        });
+        const data = await res.json();
+        const el = document.getElementById(loadId);
+        if (el) {
+          const reply = (data.reply || data.detail || 'Không có phản hồi.').replace(/</g, '&lt;').replace(/\n/g, '<br>');
+          el.style.color = 'var(--text)';
+          el.style.fontStyle = 'normal';
+          el.innerHTML = `<div style="background:rgba(148,163,184,0.12);padding:0.75rem 1rem;border-radius:12px 12px 12px 2px;max-width:90%;line-height:1.6;">${reply}</div>`;
+        }
+      } catch (e) {
+        const el = document.getElementById(loadId);
+        if (el) el.innerHTML = `<span style="color:#dc2626;">❌ Lỗi kết nối AI: ${e.message}</span>`;
+      }
+      box.scrollTop = box.scrollHeight;
+    }
   </script>
 </body>
 </html>

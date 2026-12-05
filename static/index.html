@@ -190,7 +190,8 @@
     </select>
     <div class="status-pill"><span class="dot"></span> Neural Engine Ready</div>
 
-    <div class="nav-group">🎙️ VOICE STUDIO</div>
+    <div id="nav_voice">
+      <div class="nav-group">🎙️ VOICE STUDIO</div>
     <button class="nav-btn active" onclick="showTab('overview', this)">Tổng quan &amp; Trạng thái</button>
 
     <div class="nav-group">2. VOICE STUDIO</div>
@@ -600,6 +601,9 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
   <script>
     function enterStudio(tabId) {
       studio_launcher.style.display = 'none';
+      const isMusic = (tabId === 'music_studio');
+      nav_voice.style.display = isMusic ? 'none' : 'block';
+      nav_music.style.display = isMusic ? 'block' : 'none';
       showTab(tabId);
     }
 

@@ -256,6 +256,41 @@ def _err(e: Exception) -> str:
     return f"{type(e).__name__}: {str(e) or 'không có chi tiết'}"
 
 
+class AuthRequest(BaseModel):
+    username: str
+    password: str
+
+
+@app.post("/api/auth/register")
+def auth_register(req: AuthRequest):
+    import hashlib, sqlite3, time
+    u = req.username.strip()
+    if len(u) < 3 or len(req.password) < 4:
+        raise HTTPException(status_code=400, detail="Tên đăng nhập >= 3 ký tự, mật khẩu >= 4 ký tự.")
+    pw_hash = hashlib.sha256(req.password.encode("utf-8")).hexdigest()
+    db_path = os.path.join(STUDIO_DATA_DIR, "studio.db")
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, created_at TEXT NOT NULL)")
+        if conn.execute("SELECT 1 FROM users WHERE username = ?", (u,)).fetchone():
+            raise HTTPException(status_code=400, detail="Tài khoản đã tồn tại.")
+        conn.execute("INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)", (u, pw_hash, time.strftime("%Y-%m-%d %H:%M:%S")))
+    return {"status": "ok", "username": u}
+
+
+@app.post("/api/auth/login")
+def auth_login(req: AuthRequest):
+    import hashlib, sqlite3
+    u = req.username.strip()
+    pw_hash = hashlib.sha256(req.password.encode("utf-8")).hexdigest()
+    db_path = os.path.join(STUDIO_DATA_DIR, "studio.db")
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, created_at TEXT NOT NULL)")
+        row = conn.execute("SELECT password_hash FROM users WHERE username = ?", (u,)).fetchone()
+        if not row or row[0] != pw_hash:
+            raise HTTPException(status_code=401, detail="Sai tên đăng nhập hoặc mật khẩu.")
+    return {"status": "ok", "username": u}
+
+
 class ChatRequest(BaseModel):
     message: str
     model: Optional[str] = None

@@ -161,7 +161,22 @@
   </style>
 </head>
 <body>
-  <!-- Studio Launcher (Màn hình chọn Voice Studio hoặc Music Studio khi mới vào link) -->
+  <!-- Auth Gate (Đăng nhập / Đăng ký tài khoản) -->
+  <div id="auth_gate" style="position:fixed;inset:0;z-index:1100;background:radial-gradient(circle at 20% 20%,rgba(249,115,22,0.16),transparent 45%),radial-gradient(circle at 80% 80%,rgba(37,99,235,0.18),transparent 45%),#f8fafc;display:flex;align-items:center;justify-content:center;padding:1.5rem;">
+    <div class="card" style="max-width:400px;width:100%;padding:2rem;text-align:center;">
+      <div style="font-size:1.6rem;font-weight:800;background:linear-gradient(90deg,var(--accent),var(--accent2));-webkit-background-clip:text;-webkit-text-fill-color:transparent;">ANIWORLD STUDIO</div>
+      <p style="color:var(--muted);font-size:0.9rem;margin-bottom:1.2rem;">Đăng nhập hoặc tạo tài khoản để sử dụng</p>
+      <input type="text" id="auth_user" placeholder="Tên đăng nhập" />
+      <input type="password" id="auth_pass" placeholder="Mật khẩu" />
+      <div class="grid2" style="margin-top:0.5rem;">
+        <button class="btn" onclick="doAuth('login')">Đăng nhập</button>
+        <button class="btn btn-sec" onclick="doAuth('register')">Tạo tài khoản</button>
+      </div>
+      <div id="auth_msg" style="margin-top:0.8rem;font-size:0.85rem;color:#dc2626;"></div>
+    </div>
+  </div>
+
+  <!-- Studio Launcher (Màn hình chọn Voice Studio, Music Studio hoặc AI Chat) -->
   <div id="studio_launcher" style="position:fixed;inset:0;z-index:1000;background:radial-gradient(circle at 20% 20%,rgba(249,115,22,0.16),transparent 45%),radial-gradient(circle at 80% 80%,rgba(37,99,235,0.18),transparent 45%),#f8fafc;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:2rem;text-align:center;">
     <div style="font-size:2.2rem;font-weight:800;background:linear-gradient(90deg,var(--accent),var(--accent2));-webkit-background-clip:text;-webkit-text-fill-color:transparent;margin-bottom:0.4rem;">ANIWORLD STUDIO</div>
     <p style="color:var(--muted);margin-bottom:2rem;font-size:1.05rem;">Chọn không gian làm việc bạn muốn bắt đầu</p>
@@ -175,6 +190,11 @@
         <div style="font-size:2.8rem;margin-bottom:0.6rem;">🎵</div>
         <h3 style="margin:0 0 0.5rem;color:var(--accent);font-size:1.3rem;">MUSIC STUDIO</h3>
         <p style="margin:0;color:var(--muted);font-size:0.9rem;">Tạo bài hát từ lời nhạc, phối khí AI tự động theo thể loại Pop, Ballad, Lo-Fi, Rap, Acoustic.</p>
+      </div>
+      <div onclick="enterStudio('chatbot')" style="cursor:pointer;background:#fff;border:2px solid var(--border);border-radius:18px;padding:2rem 1.5rem;box-shadow:0 12px 30px rgba(14,165,233,0.08);transition:transform 0.2s,border-color 0.2s;" onmouseover="this.style.transform='translateY(-4px)';this.style.borderColor='#0ea5e9'" onmouseout="this.style.transform='none';this.style.borderColor='var(--border)'">
+        <div style="font-size:2.8rem;margin-bottom:0.6rem;">💬</div>
+        <h3 style="margin:0 0 0.5rem;color:var(--purple);font-size:1.3rem;">AI CHAT (ARENA)</h3>
+        <p style="margin:0;color:var(--muted);font-size:0.9rem;">Không gian trò chuyện AI đa model (Fosta API) giao diện chuẩn Arena.ai.</p>
       </div>
     </div>
   </div>
@@ -601,10 +621,28 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
   </div>
 
   <script>
+    async function doAuth(mode) {
+      auth_msg.innerText = '';
+      const res = await fetch('/api/auth/' + mode, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ username: auth_user.value, password: auth_pass.value })
+      });
+      const data = await res.json();
+      if (!res.ok) { auth_msg.innerText = data.detail || 'Lỗi xác thực'; return; }
+      localStorage.setItem('aniworld_user', data.username);
+      auth_gate.style.display = 'none';
+    }
+
+    if (localStorage.getItem('aniworld_user')) {
+      document.addEventListener('DOMContentLoaded', () => { auth_gate.style.display = 'none'; });
+    }
+
     function enterStudio(tabId) {
       studio_launcher.style.display = 'none';
       const isMusic = (tabId === 'music_studio');
-      nav_voice.style.display = isMusic ? 'none' : 'block';
+      const isChat = (tabId === 'chatbot');
+      nav_voice.style.display = (isMusic || isChat) ? 'none' : 'block';
       nav_music.style.display = isMusic ? 'block' : 'none';
       showTab(tabId);
     }

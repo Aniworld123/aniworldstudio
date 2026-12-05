@@ -1,9 +1,16 @@
 import os
 import uuid
+import base64
+import hashlib
+import hmac
+import json
+import secrets
+import sqlite3
+import time
 from typing import Dict, List, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile, Depends, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 from vn_voice import ProsodyStyle, VOICE_PROFILES, VietVoiceSynthesizer
@@ -24,31 +31,113 @@ from vn_voice.voice_cloning import VoiceCloningEngine
 
 app = FastAPI(title="VN Regional Voice Studio Pro", version="2.2.0")
 
-# Bảo vệ bằng mật khẩu (HTTP Basic Auth) — chỉ bật khi đặt biến môi trường APP_PASSWORD.
-# Dùng khi public app ra Internet (vd: qua Cloudflare Tunnel).
-_APP_USER = os.getenv("APP_USER", "admin")
-_APP_PASSWORD = os.getenv("APP_PASSWORD", "")
+_PUBLIC_AUTH_PATHS = {"/api/auth/register", "/api/auth/login", "/api/auth/bootstrap-admin"}
 
-if _APP_PASSWORD:
-    import base64
-    import secrets
-    from starlette.requests import Request
-    from starlette.responses import Response
 
-    @app.middleware("http")
-    async def _basic_auth(request: Request, call_next):
-        auth = request.headers.get("authorization", "")
-        if auth.lower().startswith("basic "):
-            try:
-                user, _, pwd = base64.b64decode(auth[6:]).decode("utf-8").partition(":")
-                if secrets.compare_digest(user, _APP_USER) and secrets.compare_digest(pwd, _APP_PASSWORD):
-                    return await call_next(request)
-            except Exception:
-                pass
-        return Response(
-            "Yêu cầu đăng nhập", status_code=401,
-            headers={"WWW-Authenticate": 'Basic realm="VN Voice Studio", charset="UTF-8"'},
-        )
+@app.middleware("http")
+async def require_auth_for_api(request: Request, call_next):
+    if request.url.path.startswith("/api/") and request.url.path not in _PUBLIC_AUTH_PATHS and request.method != "OPTIONS":
+        try:
+            request.state.user = _current_user(request.headers.get("authorization"))
+        except HTTPException as exc:
+            return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail}, headers=exc.headers)
+    return await call_next(request)
+
+# Authentication uses signed, short-lived bearer tokens. Passwords use scrypt;
+# legacy SHA-256 hashes are upgraded on the next successful login.
+_SESSION_SECRET = os.getenv("APP_SESSION_SECRET", "")
+if not _SESSION_SECRET and os.getenv("VERCEL"):
+    raise RuntimeError("APP_SESSION_SECRET must be configured in production.")
+if not _SESSION_SECRET:
+    # Local development only. Configure a persistent random secret before deployment.
+    _SESSION_SECRET = secrets.token_urlsafe(48)
+_SESSION_TTL_SECONDS = int(os.getenv("APP_SESSION_TTL_SECONDS", "43200"))
+_MIN_PASSWORD_LENGTH = 12
+
+
+def _db_connect():
+    conn = sqlite3.connect(os.path.join(STUDIO_DATA_DIR, "studio.db"))
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _ensure_user_schema(conn):
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, "
+        "role TEXT DEFAULT 'user', ai_usage INTEGER DEFAULT 0, is_locked INTEGER DEFAULT 0, "
+        "ai_quota INTEGER DEFAULT 50, created_at TEXT NOT NULL)"
+    )
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
+    if "is_locked" not in columns:
+        conn.execute("ALTER TABLE users ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0")
+    if "ai_quota" not in columns:
+        conn.execute("ALTER TABLE users ADD COLUMN ai_quota INTEGER NOT NULL DEFAULT 50")
+    if "token_version" not in columns:
+        conn.execute("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0")
+
+
+def _hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**14, r=8, p=1)
+    return "scrypt$" + base64.urlsafe_b64encode(salt).decode() + "$" + base64.urlsafe_b64encode(digest).decode()
+
+
+def _verify_password(password: str, stored: str):
+    if stored.startswith("scrypt$"):
+        try:
+            _, salt_text, digest_text = stored.split("$", 2)
+            salt = base64.urlsafe_b64decode(salt_text.encode())
+            expected = base64.urlsafe_b64decode(digest_text.encode())
+            actual = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**14, r=8, p=1)
+            return hmac.compare_digest(actual, expected), False
+        except (ValueError, TypeError):
+            return False, False
+    # One-time compatibility path for accounts created with the old SHA-256 scheme.
+    legacy = hashlib.sha256(password.encode("utf-8")).hexdigest()
+    return hmac.compare_digest(legacy, stored), True
+
+
+def _issue_session(username: str, token_version: int = 0) -> str:
+    now = int(time.time())
+    payload = {"sub": username, "ver": token_version, "iat": now, "exp": now + _SESSION_TTL_SECONDS}
+    body = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).rstrip(b"=")
+    signature = hmac.new(_SESSION_SECRET.encode(), body, hashlib.sha256).digest()
+    return body.decode() + "." + base64.urlsafe_b64encode(signature).decode().rstrip("=")
+
+
+def _current_user(authorization: Optional[str] = Header(default=None)):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Vui lòng đăng nhập.", headers={"WWW-Authenticate": "Bearer"})
+    try:
+        body_text, signature_text = authorization[7:].split(".", 1)
+        body = body_text.encode()
+        signature = base64.urlsafe_b64decode(signature_text + "=" * (-len(signature_text) % 4))
+        expected = hmac.new(_SESSION_SECRET.encode(), body, hashlib.sha256).digest()
+        if not hmac.compare_digest(signature, expected):
+            raise ValueError("invalid signature")
+        payload = json.loads(base64.urlsafe_b64decode(body_text + "=" * (-len(body_text) % 4)))
+        if int(payload["exp"]) < int(time.time()):
+            raise ValueError("expired")
+        username = payload["sub"]
+    except Exception:
+        raise HTTPException(status_code=401, detail="Phiên đăng nhập không hợp lệ hoặc đã hết hạn.")
+    with _db_connect() as conn:
+        _ensure_tenant_schema(conn)
+        row = conn.execute(
+            "SELECT username, role, COALESCE(is_locked, 0) AS is_locked, COALESCE(token_version, 0) AS token_version FROM users WHERE username = ?",
+            (username,),
+        ).fetchone()
+    if not row or row["is_locked"] or int(payload.get("ver", -1)) != int(row["token_version"]):
+        raise HTTPException(status_code=401, detail="Tài khoản không tồn tại hoặc đã bị khóa.")
+    return {"username": row["username"], "role": row["role"]}
+
+
+def _require_admin(user=Depends(_current_user)):
+    if user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="Bạn không có quyền quản trị.")
+    return user
+
+
 _default_data_dir = (
     "/tmp/VN_Voice_Studio_Data"
     if os.getenv("VERCEL")
@@ -65,12 +154,64 @@ MAX_VIDEO_BYTES = 200 * 1024 * 1024  # 200 MB
 ALLOWED_AUDIO_EXTS = {".mp3", ".wav", ".ogg", ".m4a", ".flac"}
 ALLOWED_VIDEO_EXTS = {".mp4", ".mov", ".mkv"}
 
-pron_dict = PronunciationDictionary(os.path.join(STUDIO_DATA_DIR, "pronunciation_dict.json"))
 project_mgr = ProjectManager(os.path.join(STUDIO_DATA_DIR, "studio.db"))
 ai_client = AIProviderClient()
 offline_ai = OfflineVoiceAI()
 render_queue = RenderQueue(os.path.join(STUDIO_DATA_DIR, "studio.db"))
 clone_engine = VoiceCloningEngine(os.path.join(STUDIO_DATA_DIR, "voice_clones"))
+
+
+def _ensure_tenant_schema(conn):
+    _ensure_user_schema(conn)
+    conn.execute("""CREATE TABLE IF NOT EXISTS studio_assets (
+        filename TEXT PRIMARY KEY, owner_id TEXT NOT NULL, media_type TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )""")
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(render_history)")}
+    if columns and "owner_id" not in columns:
+        conn.execute("ALTER TABLE render_history ADD COLUMN owner_id TEXT")
+    conn.commit()
+
+
+def _user_storage_dir(user):
+    # Hash the account identifier so it can never become a filesystem path component.
+    account_key = hashlib.sha256(user["username"].encode("utf-8")).hexdigest()
+    path = os.path.join(STUDIO_DATA_DIR, "users", account_key)
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def _user_pron_dict(user):
+    path = os.path.join(_user_storage_dir(user), "pronunciation_dict.json")
+    return PronunciationDictionary(path)
+
+
+def _register_asset(path, user, media_type):
+    filename = os.path.basename(path)
+    with _db_connect() as conn:
+        _ensure_tenant_schema(conn)
+        conn.execute(
+            "INSERT OR REPLACE INTO studio_assets (filename, owner_id, media_type, created_at) VALUES (?, ?, ?, ?)",
+            (filename, user["username"], media_type, time.strftime("%Y-%m-%d %H:%M:%S")),
+        )
+    return filename
+
+
+def _owned_asset_path(filename, user):
+    safe_name = os.path.basename(filename)
+    with _db_connect() as conn:
+        _ensure_tenant_schema(conn)
+        row = conn.execute(
+            "SELECT media_type FROM studio_assets WHERE filename = ? AND owner_id = ?",
+            (safe_name, user["username"]),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tệp hoặc bạn không có quyền truy cập.")
+    path = os.path.join(OUTPUT_DIR, safe_name)
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="Tệp đã hết hạn hoặc bị xóa.")
+    media_types = {"audio": "audio/mpeg", "video": "video/mp4"}
+    return path, media_types.get(row["media_type"], "application/octet-stream")
 
 
 async def _save_validated_upload(file: UploadFile, allowed_exts: set, max_bytes: int, prefix: str) -> str:
@@ -158,17 +299,17 @@ def index():
 
 
 @app.get("/api/system")
-def system_info():
+def system_info(user=Depends(_current_user)):
     return {"ffmpeg": has_ffmpeg(), "voices_count": len(VOICE_PROFILES)}
 
 
 @app.get("/api/voices")
-def list_voices():
+def list_voices(user=Depends(_current_user)):
     return {k: v.__dict__ for k, v in VOICE_PROFILES.items()}
 
 
 @app.post("/api/tts")
-async def create_tts(req: TTSRequest):
+async def create_tts(req: TTSRequest, user=Depends(_current_user)):
     if not req.text.strip():
         raise HTTPException(status_code=400, detail="Văn bản không được để trống.")
     if len(req.text) > 10000:
@@ -178,7 +319,7 @@ async def create_tts(req: TTSRequest):
     except ValueError:
         raise HTTPException(status_code=400, detail=f"Phong cách không hợp lệ: {req.style}")
 
-    processed_text = pron_dict.apply(req.text)
+    processed_text = _user_pron_dict(user).apply(req.text)
     raw_mp3 = os.path.join(OUTPUT_DIR, f"{uuid.uuid4().hex}.mp3")
 
     synth = VietVoiceSynthesizer(
@@ -206,17 +347,21 @@ async def create_tts(req: TTSRequest):
     db_path = os.path.join(STUDIO_DATA_DIR, "studio.db")
     with sqlite3.connect(db_path) as conn:
         conn.execute(
-            "CREATE TABLE IF NOT EXISTS render_history (id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT NOT NULL, voice_id TEXT NOT NULL, text_preview TEXT NOT NULL, created_at TEXT NOT NULL)"
+            "CREATE TABLE IF NOT EXISTS render_history (id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT NOT NULL, voice_id TEXT NOT NULL, text_preview TEXT NOT NULL, created_at TEXT NOT NULL, owner_id TEXT)"
         )
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(render_history)")}
+        if "owner_id" not in columns:
+            conn.execute("ALTER TABLE render_history ADD COLUMN owner_id TEXT")
         conn.execute(
-            "INSERT INTO render_history (filename, voice_id, text_preview, created_at) VALUES (?, ?, ?, ?)",
-            (os.path.basename(final_path), req.voice_id, req.text[:60], time.strftime("%Y-%m-%d %H:%M:%S")),
+            "INSERT INTO render_history (filename, voice_id, text_preview, created_at, owner_id) VALUES (?, ?, ?, ?, ?)",
+            (os.path.basename(final_path), req.voice_id, req.text[:60], time.strftime("%Y-%m-%d %H:%M:%S"), user["username"]),
         )
+    _register_asset(final_path, user, "audio")
     return FileResponse(final_path, media_type=media_type, filename=f"voice_output.{req.export_format}")
 
 
 @app.post("/api/production/auto")
-async def auto_produce(req: AIRequest):
+async def auto_produce(req: AIRequest, user=Depends(_current_user)):
     """V3.0 AI Production: Tự động tạo kịch bản + Voiceover + Phụ đề SRT trong 1 bước."""
     script = offline_ai.generate_script(req.prompt)
     if req.model != "offline":
@@ -231,7 +376,7 @@ async def auto_produce(req: AIRequest):
 
     out_mp3 = os.path.join(OUTPUT_DIR, f"prod_{uuid.uuid4().hex[:8]}.mp3")
     synth = VietVoiceSynthesizer(voice_id="bac_nu", style=ProsodyStyle.PODCAST)
-    await synth.synthesize_async(pron_dict.apply(script), out_mp3)
+    await synth.synthesize_async(_user_pron_dict(user).apply(script), out_mp3)
 
     # Tạo phụ đề SRT theo độ dài từ thực tế (~2.5 từ/giây)
     lines = [l.strip() for l in script.splitlines() if l.strip() and not l.startswith("[")]
@@ -250,6 +395,7 @@ async def auto_produce(req: AIRequest):
         )
         cur_t = e_t
 
+    _register_asset(out_mp3, user, "audio")
     return {
         "script": script,
         "audio_file": os.path.basename(out_mp3),
@@ -268,59 +414,96 @@ class AuthRequest(BaseModel):
 
 @app.post("/api/auth/register")
 def auth_register(req: AuthRequest):
-    import hashlib, sqlite3, time
     u = req.username.strip()
-    if len(u) < 3 or len(req.password) < 4:
-        raise HTTPException(status_code=400, detail="Tên đăng nhập >= 3 ký tự, mật khẩu >= 4 ký tự.")
-    pw_hash = hashlib.sha256(req.password.encode("utf-8")).hexdigest()
-    db_path = os.path.join(STUDIO_DATA_DIR, "studio.db")
-    with sqlite3.connect(db_path) as conn:
-        conn.execute("CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, role TEXT DEFAULT 'user', ai_usage INTEGER DEFAULT 0, created_at TEXT NOT NULL)")
+    if len(u) < 3 or len(u) > 64 or not u.replace("_", "").replace("-", "").isalnum():
+        raise HTTPException(status_code=400, detail="Tên đăng nhập 3-64 ký tự, chỉ gồm chữ, số, _ hoặc -.")
+    if len(req.password) < _MIN_PASSWORD_LENGTH:
+        raise HTTPException(status_code=400, detail=f"Mật khẩu phải có ít nhất {_MIN_PASSWORD_LENGTH} ký tự.")
+    with _db_connect() as conn:
+        _ensure_user_schema(conn)
         if conn.execute("SELECT 1 FROM users WHERE username = ?", (u,)).fetchone():
             raise HTTPException(status_code=400, detail="Tài khoản đã tồn tại.")
-        count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-        role = "admin" if count == 0 else "user"
-        conn.execute("INSERT INTO users (username, password_hash, role, ai_usage, created_at) VALUES (?, ?, ?, 0, ?)", (u, pw_hash, role, time.strftime("%Y-%m-%d %H:%M:%S")))
-    return {"status": "ok", "username": u, "role": role}
+        conn.execute(
+            "INSERT INTO users (username, password_hash, role, ai_usage, created_at) VALUES (?, ?, 'user', 0, ?)",
+            (u, _hash_password(req.password), time.strftime("%Y-%m-%d %H:%M:%S")),
+        )
+    return {"status": "ok", "username": u, "role": "user"}
+
+
+@app.post("/api/auth/bootstrap-admin")
+def auth_bootstrap_admin(req: AuthRequest, x_bootstrap_token: Optional[str] = Header(default=None)):
+    configured = os.getenv("ADMIN_BOOTSTRAP_TOKEN", "")
+    if not configured:
+        raise HTTPException(status_code=404, detail="Chức năng khởi tạo Admin chưa được cấu hình.")
+    if not x_bootstrap_token or not hmac.compare_digest(x_bootstrap_token, configured):
+        raise HTTPException(status_code=403, detail="Bootstrap token không hợp lệ.")
+    u = req.username.strip()
+    if len(u) < 3 or len(u) > 64 or not u.replace("_", "").replace("-", "").isalnum() or len(req.password) < _MIN_PASSWORD_LENGTH:
+        raise HTTPException(status_code=400, detail=f"Tên đăng nhập 3-64 ký tự, chỉ gồm chữ, số, _ hoặc -; mật khẩu tối thiểu {_MIN_PASSWORD_LENGTH} ký tự.")
+    with _db_connect() as conn:
+        _ensure_user_schema(conn)
+        if conn.execute("SELECT 1 FROM users WHERE role = 'admin'").fetchone():
+            raise HTTPException(status_code=409, detail="Admin đã được khởi tạo.")
+        if conn.execute("SELECT 1 FROM users WHERE username = ?", (u,)).fetchone():
+            raise HTTPException(status_code=409, detail="Tài khoản đã tồn tại.")
+        conn.execute(
+            "INSERT INTO users (username, password_hash, role, ai_usage, created_at) VALUES (?, ?, 'admin', 0, ?)",
+            (u, _hash_password(req.password), time.strftime("%Y-%m-%d %H:%M:%S")),
+        )
+    return {"status": "ok", "username": u, "role": "admin"}
 
 
 @app.post("/api/auth/login")
 def auth_login(req: AuthRequest):
-    import hashlib, sqlite3, time
     u = req.username.strip()
-    if u.lower() in ("anworld", "aniworld") and req.password == "21021993":
-        return {"status": "ok", "username": u, "role": "admin"}
-
-    pw_hash = hashlib.sha256(req.password.encode("utf-8")).hexdigest()
-    db_path = os.path.join(STUDIO_DATA_DIR, "studio.db")
-    with sqlite3.connect(db_path) as conn:
-        conn.execute("CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, role TEXT DEFAULT 'user', ai_usage INTEGER DEFAULT 0, is_locked INTEGER DEFAULT 0, ai_quota INTEGER DEFAULT 50, created_at TEXT NOT NULL)")
-        row = conn.execute("SELECT password_hash, role, COALESCE(is_locked, 0) FROM users WHERE username = ?", (u,)).fetchone()
-        if not row or row[0] != pw_hash:
+    with _db_connect() as conn:
+        _ensure_user_schema(conn)
+        row = conn.execute(
+            "SELECT password_hash, role, COALESCE(is_locked, 0) AS is_locked, COALESCE(token_version, 0) AS token_version FROM users WHERE username = ?",
+            (u,),
+        ).fetchone()
+        if not row or row["is_locked"]:
             raise HTTPException(status_code=401, detail="Sai tên đăng nhập hoặc mật khẩu.")
-        if row[2] == 1:
-            raise HTTPException(status_code=403, detail="Tài khoản đã bị khóa bởi Admin.")
-    return {"status": "ok", "username": u, "role": row[1]}
+        valid, legacy = _verify_password(req.password, row["password_hash"])
+        if not valid:
+            raise HTTPException(status_code=401, detail="Sai tên đăng nhập hoặc mật khẩu.")
+        if legacy:
+            conn.execute("UPDATE users SET password_hash = ? WHERE username = ?", (_hash_password(req.password), u))
+        role = row["role"]
+    token = _issue_session(u, int(row["token_version"]))
+    return {"status": "ok", "username": u, "role": role, "access_token": token, "token_type": "bearer", "expires_in": _SESSION_TTL_SECONDS}
 
 
-@app.post("/api/admin/users")
+@app.get("/api/auth/me")
+def auth_me(user=Depends(_current_user)):
+    return user
+
+@app.post("/api/auth/logout")
+def auth_logout(user=Depends(_current_user)):
+    with _db_connect() as conn:
+        _ensure_user_schema(conn)
+        conn.execute("UPDATE users SET token_version = COALESCE(token_version, 0) + 1 WHERE username = ?", (user["username"],))
+    return {"status": "ok"}
+
+
 @app.get("/api/admin/users")
-def admin_list_users():
-    import sqlite3
-    db_path = os.path.join(STUDIO_DATA_DIR, "studio.db")
-    with sqlite3.connect(db_path) as conn:
-        conn.row_factory = sqlite3.Row
-        conn.execute("CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, role TEXT DEFAULT 'user', ai_usage INTEGER DEFAULT 0, is_locked INTEGER DEFAULT 0, ai_quota INTEGER DEFAULT 50, created_at TEXT NOT NULL)")
-        rows = conn.execute("SELECT username, role, ai_usage, COALESCE(is_locked, 0) AS is_locked, COALESCE(ai_quota, 50) AS ai_quota, created_at FROM users ORDER BY created_at ASC").fetchall()
+@app.post("/api/admin/users")
+def admin_list_users(user=Depends(_require_admin)):
+    with _db_connect() as conn:
+        _ensure_user_schema(conn)
+        rows = conn.execute(
+            "SELECT username, role, ai_usage, COALESCE(is_locked, 0) AS is_locked, "
+            "COALESCE(ai_quota, 50) AS ai_quota, created_at FROM users ORDER BY created_at ASC"
+        ).fetchall()
         return [dict(r) for r in rows]
 
 
 @app.post("/api/admin/user/toggle-lock")
-def admin_toggle_lock(username: str):
+def admin_toggle_lock(username: str, user=Depends(_require_admin)):
     import sqlite3
     db_path = os.path.join(STUDIO_DATA_DIR, "studio.db")
     with sqlite3.connect(db_path) as conn:
-        conn.execute("UPDATE users SET is_locked = CASE WHEN COALESCE(is_locked, 0) = 0 THEN 1 ELSE 0 END WHERE username = ?", (username,))
+        conn.execute("UPDATE users SET is_locked = CASE WHEN COALESCE(is_locked, 0) = 0 THEN 1 ELSE 0 END, token_version = COALESCE(token_version, 0) + 1 WHERE username = ?", (username,))
     return {"status": "ok"}
 
 
@@ -338,7 +521,7 @@ class MusicRequest(BaseModel):
 
 
 @app.post("/api/music/compose")
-async def compose_music(req: MusicRequest):
+async def compose_music(req: MusicRequest, user=Depends(_current_user)):
     if not req.lyrics.strip():
         raise HTTPException(status_code=400, detail="Vui lòng nhập lời bài hát.")
     arrangement = f"Thể loại: {req.genre.upper()} | Tâm trạng: {req.mood}\n"
@@ -374,7 +557,7 @@ async def compose_music(req: MusicRequest):
     audio_data_url = None
     try:
         synth = VietVoiceSynthesizer(voice_id=req.voice_id, style=ProsodyStyle.PODCAST)
-        await synth.synthesize_async(pron_dict.apply(req.lyrics), out_mp3)
+        await synth.synthesize_async(_user_pron_dict(user).apply(req.lyrics), out_mp3)
         if os.path.exists(out_mp3):
             with open(out_mp3, "rb") as f:
                 b64_audio = base64.b64encode(f.read()).decode("ascii")
@@ -382,6 +565,7 @@ async def compose_music(req: MusicRequest):
     except Exception as e:
         arrangement += f"\n\n(Lưu ý âm thanh: {e})"
 
+    _register_asset(out_mp3, user, "audio")
     return {
         "arrangement": arrangement,
         "audio_file": os.path.basename(out_mp3),
@@ -390,7 +574,7 @@ async def compose_music(req: MusicRequest):
 
 
 @app.post("/api/chat")
-async def ai_chat(req: ChatRequest):
+async def ai_chat(req: ChatRequest, user=Depends(_current_user)):
     if not req.message.strip():
         raise HTTPException(status_code=400, detail="Tin nhắn không được để trống.")
     if req.model == "offline":
@@ -426,7 +610,7 @@ async def ai_chat(req: ChatRequest):
 
 
 @app.post("/api/ai/test")
-async def test_ai_connection(req: AIRequest):
+async def test_ai_connection(req: AIRequest, user=Depends(_current_user)):
     model = req.model or ai_client.default_model()
     try:
         res = await ai_client.generate(
@@ -440,7 +624,7 @@ async def test_ai_connection(req: AIRequest):
 
 
 @app.get("/api/ai/models")
-async def ai_models(refresh: bool = False):
+async def ai_models(refresh: bool = False, user=Depends(_current_user)):
     """Danh sách model lấy trực tiếp từ Fosta để người dùng chọn."""
     try:
         models = await ai_client.list_models(refresh=refresh)
@@ -451,7 +635,7 @@ async def ai_models(refresh: bool = False):
 
 
 @app.get("/api/history")
-def get_render_history():
+def get_render_history(user=Depends(_current_user)):
     import sqlite3
     db_path = os.path.join(STUDIO_DATA_DIR, "studio.db")
     with sqlite3.connect(db_path) as conn:
@@ -467,21 +651,27 @@ def get_render_history():
             )
             """
         )
-        rows = conn.execute("SELECT * FROM render_history ORDER BY id DESC LIMIT 30").fetchall()
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(render_history)")}
+        if "owner_id" not in columns:
+            conn.execute("ALTER TABLE render_history ADD COLUMN owner_id TEXT")
+        rows = conn.execute("SELECT * FROM render_history WHERE owner_id = ? ORDER BY id DESC LIMIT 30", (user["username"],)).fetchall()
         return [dict(r) for r in rows]
 
 
+@app.get("/api/assets/{filename}")
+def download_owned_asset(filename: str, user=Depends(_current_user)):
+    path, media_type = _owned_asset_path(filename, user)
+    return FileResponse(path, media_type=media_type, filename=os.path.basename(path))
+
+
 @app.get("/api/history/file/{filename}")
-def download_history_file(filename: str):
-    safe_name = os.path.basename(filename)
-    path = os.path.join(OUTPUT_DIR, safe_name)
-    if not os.path.exists(path):
-        raise HTTPException(status_code=404, detail="File đã hết hạn hoặc bị xóa.")
-    return FileResponse(path, filename=safe_name)
+def download_history_file(filename: str, user=Depends(_current_user)):
+    path, media_type = _owned_asset_path(filename, user)
+    return FileResponse(path, filename=os.path.basename(path))
 
 
 @app.post("/api/ai/generate")
-async def ai_generate(req: AIRequest):
+async def ai_generate(req: AIRequest, user=Depends(_current_user)):
     system_prompts = {
         "script_writer": "Bạn là biên kịch chuyên nghiệp. Hãy viết kịch bản lời bình tự nhiên, có nhịp điệu và đánh dấu *từ nhấn* hợp lý.",
         "voice_director": "Bạn là AI Voice Director. Hãy phân tích văn bản và đề xuất giọng vùng miền (Bắc/Trung/Nam), tốc độ, cao độ và cách nhấn nhá chi tiết.",
@@ -505,45 +695,53 @@ async def ai_generate(req: AIRequest):
 
 
 @app.get("/api/dictionary")
-def get_dictionary():
-    return pron_dict.entries
+def get_dictionary(user=Depends(_current_user)):
+    return _user_pron_dict(user).entries
 
 
 @app.post("/api/dictionary")
-def add_dictionary(entry: DictEntry):
-    pron_dict.add_or_update(entry.word, entry.pronunciation)
-    return pron_dict.entries
+def add_dictionary(entry: DictEntry, user=Depends(_current_user)):
+    dictionary = _user_pron_dict(user)
+    dictionary.add_or_update(entry.word, entry.pronunciation)
+    return dictionary.entries
 
 
 @app.delete("/api/dictionary/{word}")
-def delete_dictionary(word: str):
-    pron_dict.delete(word)
-    return pron_dict.entries
+def delete_dictionary(word: str, user=Depends(_current_user)):
+    dictionary = _user_pron_dict(user)
+    dictionary.delete(word)
+    return dictionary.entries
 
 
 @app.get("/api/projects")
-def list_projects():
-    return project_mgr.list_projects()
+def list_projects(user=Depends(_current_user)):
+    return project_mgr.list_projects(user["username"])
 
 
 @app.post("/api/projects")
-def save_project(req: ProjectSaveRequest):
-    return project_mgr.save_version(req.project_id, req.name, req.payload)
+def save_project(req: ProjectSaveRequest, user=Depends(_current_user)):
+    try:
+        return project_mgr.save_version(req.project_id, req.name, req.payload, user["username"])
+    except PermissionError:
+        raise HTTPException(status_code=404, detail="Không tìm thấy dự án hoặc bạn không có quyền truy cập.")
 
 
 @app.get("/api/ai/status")
-def ai_status():
+def ai_status(user=Depends(_current_user)):
     """Cho biết Fosta đã được cấu hình chưa (không trả key ra ngoài)."""
     return {"fosta_configured": bool(os.getenv("FOSTA_API_KEY") or ai_client.api_key), "default_model": ai_client.default_model()}
 
 
 @app.get("/api/jobs/{job_id}")
-def get_job_status(job_id: str):
-    return render_queue.get_job(job_id)
+def get_job_status(job_id: str, user=Depends(_current_user)):
+    job = render_queue.get_job(job_id, user["username"])
+    if job is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tác vụ hoặc bạn không có quyền truy cập.")
+    return job
 
 
 @app.post("/api/dialogue")
-async def create_dialogue(req: DialogueRequest):
+async def create_dialogue(req: DialogueRequest, user=Depends(_current_user)):
     if not req.lines:
         raise HTTPException(status_code=400, detail="Danh sách thoại trống.")
     temp_parts = []
@@ -554,7 +752,7 @@ async def create_dialogue(req: DialogueRequest):
             en_voice_id=req.en_voice_id,
             style=ProsodyStyle(req.style),
         )
-        await synth.synthesize_async(pron_dict.apply(line.text), tmp_path)
+        await synth.synthesize_async(_user_pron_dict(user).apply(line.text), tmp_path)
         temp_parts.append(tmp_path)
 
     out_path = os.path.join(OUTPUT_DIR, f"dialogue_{uuid.uuid4().hex}.mp3")
@@ -562,11 +760,12 @@ async def create_dialogue(req: DialogueRequest):
     for p in temp_parts:
         if os.path.exists(p):
             os.remove(p)
+    _register_asset(out_path, user, "audio")
     return FileResponse(out_path, media_type="audio/mpeg", filename="dialogue.mp3")
 
 
 @app.post("/api/batch")
-async def batch_generate(req: BatchRequest):
+async def batch_generate(req: BatchRequest, user=Depends(_current_user)):
     async def _run(job_id: str):
         outputs = []
         items = [t for t in req.items if t.strip()]
@@ -575,12 +774,13 @@ async def batch_generate(req: BatchRequest):
         for idx, text in enumerate(items):
             fname = f"batch_{idx+1}_{uuid.uuid4().hex[:6]}.mp3"
             out_path = os.path.join(OUTPUT_DIR, fname)
-            await synth.synthesize_async(pron_dict.apply(text), out_path)
+            await synth.synthesize_async(_user_pron_dict(user).apply(text), out_path)
+            _register_asset(out_path, user, "audio")
             outputs.append({"index": idx + 1, "file": fname})
             render_queue.update_progress(job_id, int(((idx + 1) / total) * 95))
         return {"count": len(outputs), "files": outputs}
 
-    job_id = render_queue.enqueue("batch_tts", _run)
+    job_id = render_queue.enqueue("batch_tts", _run, owner_id=user["username"])
     return {"job_id": job_id, "status": "queued"}
 
 
@@ -591,12 +791,14 @@ async def audio_edit(
     fade_in: float = Form(0.0),
     fade_out: float = Form(0.0),
     export_format: str = Form("mp3"),
+    user=Depends(_current_user),
 ):
     in_path = await _save_validated_upload(audio_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, "edit")
     ext = "wav" if export_format == "wav" else "mp3"
     out_path = os.path.join(OUTPUT_DIR, f"edited_{uuid.uuid4().hex}.{ext}")
     convert_audio_format(in_path, out_path, volume_db=volume_db, fade_in=fade_in, fade_out=fade_out)
     media_type = "audio/wav" if ext == "wav" else "audio/mpeg"
+    _register_asset(out_path, user, "audio")
     return FileResponse(out_path, media_type=media_type, filename=f"edited_audio.{ext}")
 
 
@@ -604,17 +806,21 @@ async def audio_edit(
 async def upload_voice_clone(
     name: str = Form(...),
     sample_file: UploadFile = File(...),
+    user=Depends(_current_user),
 ):
     import shutil
     in_path = await _save_validated_upload(sample_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, f"clone_{name}")
-    dest_path = os.path.join(clone_engine.clone_dir, os.path.basename(in_path))
+    user_clone_dir = os.path.join(_user_storage_dir(user), "voice_clones")
+    os.makedirs(user_clone_dir, exist_ok=True)
+    dest_path = os.path.join(user_clone_dir, os.path.basename(in_path))
     shutil.move(in_path, dest_path)
-    return await clone_engine.create_clone(name=name, sample_path=dest_path)
+    return await VoiceCloningEngine(user_clone_dir).create_clone(name=name, sample_path=dest_path)
 
 
 @app.get("/api/voice-clone")
-def list_voice_clones():
-    return clone_engine.list_clones()
+def list_voice_clones(user=Depends(_current_user)):
+    user_clone_dir = os.path.join(_user_storage_dir(user), "voice_clones")
+    return VoiceCloningEngine(user_clone_dir).list_clones()
 
 
 @app.post("/api/audio/mix")
@@ -624,12 +830,14 @@ async def audio_mix(
     bgm_volume: float = Form(0.2),
     ducking: bool = Form(True),
     preset: str = Form("podcast"),
+    user=Depends(_current_user),
 ):
     v_path = await _save_validated_upload(voice_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, "mix_v")
     b_path = await _save_validated_upload(bgm_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, "mix_b")
     out_path = os.path.join(OUTPUT_DIR, f"mixed_{uuid.uuid4().hex}.mp3")
     eff_vol = bgm_volume * (1.2 if preset == "tvc" else 1.0)
     mix_voice_with_bgm(v_path, b_path, out_path, bgm_volume=eff_vol, ducking=ducking)
+    _register_asset(out_path, user, "audio")
     return FileResponse(out_path, media_type="audio/mpeg", filename="mixed_output.mp3")
 
 
@@ -637,11 +845,13 @@ async def audio_mix(
 async def video_sync(
     video_file: UploadFile = File(...),
     audio_file: UploadFile = File(...),
+    user=Depends(_current_user),
 ):
     vid_path = await _save_validated_upload(video_file, ALLOWED_VIDEO_EXTS, MAX_VIDEO_BYTES, "vs_vid")
     aud_path = await _save_validated_upload(audio_file, ALLOWED_AUDIO_EXTS, MAX_AUDIO_BYTES, "vs_aud")
     out_path = os.path.join(OUTPUT_DIR, f"synced_{uuid.uuid4().hex}.mp4")
     sync_audio_to_video(vid_path, aud_path, out_path)
+    _register_asset(out_path, user, "video")
     return FileResponse(out_path, media_type="video/mp4", filename="synced_video.mp4")
 
 

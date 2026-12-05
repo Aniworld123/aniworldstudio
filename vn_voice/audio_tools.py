@@ -28,7 +28,7 @@ def has_ffmpeg() -> bool:
 
 
 def cleanup_old_files(directory: str, max_age_seconds: int = 3600) -> int:
-    """Tự động dọn dẹp file tạm hết hạn."""
+    """Remove temporary files older than max_age_seconds."""
     if not os.path.exists(directory):
         return 0
     now = time.time()
@@ -45,28 +45,29 @@ def cleanup_old_files(directory: str, max_age_seconds: int = 3600) -> int:
 
 
 def concat_audio_ffmpeg(input_paths: List[str], output_path: str) -> str:
-    """Ghép nhiều file audio bằng FFmpeg concat demuxer để tránh lỗi header/âm thanh."""
+    """Concatenate audio files with FFmpeg; use a byte fallback only when FFmpeg is unavailable."""
     if not input_paths:
         raise ValueError("Danh sách file audio trống.")
-    if not has_ffmpeg():
-        # Fallback an toàn nếu môi trường chưa cài ffmpeg
+
+    ffmpeg_bin = get_ffmpeg_exe()
+    if not ffmpeg_bin:
         combined = bytearray()
-        for p in input_paths:
-            with open(p, "rb") as f:
-                combined.extend(f.read())
-        with open(output_path, "wb") as f:
-            f.write(combined)
+        for path in input_paths:
+            with open(path, "rb") as source:
+                combined.extend(source.read())
+        with open(output_path, "wb") as target:
+            target.write(combined)
         return output_path
 
     list_file = output_path + ".txt"
     with open(list_file, "w", encoding="utf-8") as f:
-        for p in input_paths:
-            abs_p = os.path.abspath(p).replace("'", "'\\''")
-            f.write(f"file '{abs_p}'\n")
+        for path in input_paths:
+            abs_path = os.path.abspath(path).replace("'", "'\\''")
+            f.write(f"file '{abs_path}'\n")
 
     try:
         cmd = [
-            "ffmpeg", "-y", "-f", "concat", "-safe", "0",
+            ffmpeg_bin, "-y", "-f", "concat", "-safe", "0",
             "-i", list_file, "-c", "copy", output_path,
         ]
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -76,12 +77,16 @@ def concat_audio_ffmpeg(input_paths: List[str], output_path: str) -> str:
     return output_path
 
 
-def convert_audio_format(input_path: str, output_path: str, volume_db: float = 0.0, fade_in: float = 0.0, fade_out: float = 0.0) -> str:
-    """
-    Audio Editor cơ bản: Xuất MP3/WAV, điều chỉnh âm lượng (dB), fade-in / fade-out.
-    Yêu cầu ffmpeg trên Windows/macOS.
-    """
-    if not has_ffmpeg():
+def convert_audio_format(
+    input_path: str,
+    output_path: str,
+    volume_db: float = 0.0,
+    fade_in: float = 0.0,
+    fade_out: float = 0.0,
+) -> str:
+    """Export MP3/WAV and optionally adjust volume and fade-in/fade-out."""
+    ffmpeg_bin = get_ffmpeg_exe()
+    if not ffmpeg_bin:
         raise RuntimeError("Chưa cài đặt ffmpeg. Vui lòng cài ffmpeg để dùng Audio Editor & xuất WAV/Mixing.")
 
     filters = []
@@ -102,7 +107,7 @@ def convert_audio_format(input_path: str, output_path: str, volume_db: float = 0
 
 
 def mix_voice_with_bgm(voice_path: str, bgm_path: str, output_path: str, bgm_volume: float = 0.2, ducking: bool = True) -> str:
-    """Audio Mixing: Trộn giọng đọc với nhạc nền (BGM), hỗ trợ Auto-Ducking & Loudness Normalization."""
+    """Mix voice and background music with optional sidechain ducking and loudness normalization."""
     ffmpeg_bin = get_ffmpeg_exe()
     if not ffmpeg_bin:
         raise RuntimeError("Chưa cài đặt ffmpeg để trộn âm thanh.")
@@ -132,7 +137,7 @@ def mix_voice_with_bgm(voice_path: str, bgm_path: str, output_path: str, bgm_vol
 
 
 def sync_audio_to_video(video_path: str, audio_path: str, output_path: str) -> str:
-    """Video Sync: Ghép giọng đọc vào video MP4."""
+    """Mux audio into video without re-encoding the video stream."""
     ffmpeg_bin = get_ffmpeg_exe()
     if not ffmpeg_bin:
         raise RuntimeError("Chưa cài đặt ffmpeg để đồng bộ Video.")

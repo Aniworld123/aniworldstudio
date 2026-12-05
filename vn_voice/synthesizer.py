@@ -90,7 +90,10 @@ class VietVoiceSynthesizer:
                 if os.path.exists(tmp_wav):
                     temp_files.append(tmp_wav)
 
-        if temp_files:
+        if len(temp_files) == 1:
+            import shutil
+            shutil.move(temp_files[0], output_path)
+        elif temp_files:
             concat_audio_ffmpeg(temp_files, output_path)
             for tf in temp_files:
                 if os.path.exists(tf):

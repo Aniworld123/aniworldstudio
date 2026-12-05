@@ -26,6 +26,8 @@ jobs:
           node-version: 22
       - name: Install Worker dependencies
         run: npm install --no-audit --no-fund
+      - name: Generate Cloudflare runtime types
+        run: npm run types
       - name: Type-check Worker
         run: npm run typecheck
       - name: Validate Wrangler configuration

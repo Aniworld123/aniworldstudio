@@ -214,11 +214,13 @@
     <button class="nav-btn" onclick="showTab('cloning', this)">Voice Cloning</button>
     <button class="nav-btn" onclick="showTab('dict', this)">Pronunciation Dictionary</button>
 
-    <div class="nav-group">🎵 MUSIC STUDIO</div>
-    <button class="nav-btn" onclick="showTab('music_studio', this)">Sáng tác &amp; Tạo bài hát</button>
-
-    <div class="nav-group">6. PROJECT MANAGER</div>
     <button class="nav-btn" onclick="showTab('projects', this)">Dự án &amp; Phiên bản</button>
+    </div>
+
+    <div id="nav_music" style="display:none;">
+      <div class="nav-group">🎵 MUSIC STUDIO</div>
+      <button class="nav-btn active" onclick="showTab('music_studio', this)">Sáng tác &amp; Tạo bài hát</button>
+    </div>
   </aside>
 
   <main class="main">

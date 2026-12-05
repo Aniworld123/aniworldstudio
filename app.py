@@ -819,7 +819,7 @@ async def upload_voice_clone(
 
 @app.get("/api/voice-clone")
 def list_voice_clones(user=Depends(_current_user)):
-    user_clone_dir = os.path.join(STUDIO_DATA_DIR, "users", user["username"], "voice_clones")
+    user_clone_dir = os.path.join(_user_storage_dir(user), "voice_clones")
     return VoiceCloningEngine(user_clone_dir).list_clones()
 
 

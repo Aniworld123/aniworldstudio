@@ -1417,10 +1417,21 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
         const data = await res.json();
         const el = document.getElementById(loadId);
         if (el) {
-          const reply = (data.reply || data.detail || 'Không có phản hồi.').replace(/</g, '&lt;').replace(/\n/g, '<br>');
+          const rawReply = data.reply || data.detail || 'Không có phản hồi.';
           el.style.color = 'var(--text)';
           el.style.fontStyle = 'normal';
-          el.innerHTML = `<div style="background:rgba(148,163,184,0.12);padding:0.75rem 1rem;border-radius:12px 12px 12px 2px;max-width:90%;line-height:1.6;">${reply}</div>`;
+          const bubble = document.createElement('div');
+          bubble.style.cssText = 'background:rgba(148,163,184,0.12);padding:0.75rem 1rem;border-radius:12px 12px 12px 2px;max-width:90%;line-height:1.6;';
+          el.innerHTML = '';
+          el.appendChild(bubble);
+          const words = rawReply.split(' ');
+          let i = 0;
+          const timer = setInterval(() => {
+            if (i >= words.length) { clearInterval(timer); return; }
+            bubble.innerHTML = words.slice(0, i + 1).join(' ').replace(/</g, '&lt;').replace(/\n/g, '<br>');
+            i += 2;
+            box.scrollTop = box.scrollHeight;
+          }, 18);
         }
       } catch (e) {
         const el = document.getElementById(loadId);

@@ -289,10 +289,12 @@ def auth_login(req: AuthRequest):
     pw_hash = hashlib.sha256(req.password.encode("utf-8")).hexdigest()
     db_path = os.path.join(STUDIO_DATA_DIR, "studio.db")
     with sqlite3.connect(db_path) as conn:
-        conn.execute("CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, role TEXT DEFAULT 'user', ai_usage INTEGER DEFAULT 0, created_at TEXT NOT NULL)")
-        row = conn.execute("SELECT password_hash, role FROM users WHERE username = ?", (u,)).fetchone()
+        conn.execute("CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, role TEXT DEFAULT 'user', ai_usage INTEGER DEFAULT 0, is_locked INTEGER DEFAULT 0, ai_quota INTEGER DEFAULT 50, created_at TEXT NOT NULL)")
+        row = conn.execute("SELECT password_hash, role, COALESCE(is_locked, 0) FROM users WHERE username = ?", (u,)).fetchone()
         if not row or row[0] != pw_hash:
             raise HTTPException(status_code=401, detail="Sai tên đăng nhập hoặc mật khẩu.")
+        if row[2] == 1:
+            raise HTTPException(status_code=403, detail="Tài khoản đã bị khóa bởi Admin.")
     return {"status": "ok", "username": u, "role": row[1]}
 
 

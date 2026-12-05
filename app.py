@@ -324,27 +324,51 @@ class MusicRequest(BaseModel):
 async def compose_music(req: MusicRequest):
     if not req.lyrics.strip():
         raise HTTPException(status_code=400, detail="Vui lòng nhập lời bài hát.")
-    # Tạo bản phối & gợi ý hợp âm từ Fosta AI (hoặc Offline)
     arrangement = f"Thể loại: {req.genre.upper()} | Tâm trạng: {req.mood}\n"
-    try:
-        arrangement += await ai_client.generate(
-            provider="fosta",
-            prompt=f"Hãy phối khí ngắn gọn (BPM, hợp âm, cấu trúc) cho lời bài hát {req.genre} ({req.mood}):\n{req.lyrics}",
-            system_prompt="Bạn là nhà sản xuất âm nhạc (Music Producer). Trả lời ngắn gọn bằng tiếng Việt.",
-        )
-    except Exception:
+    fosta_key = os.getenv("FOSTA_API_KEY", "").strip()
+    fosta_url = os.getenv("FOSTA_API_URL", "https://codex.fosta.app/v1").strip().rstrip("/")
+    if fosta_url.endswith("/v1"):
+        fosta_url += "/chat/completions"
+
+    if fosta_key:
+        try:
+            import httpx
+            async with httpx.AsyncClient(timeout=25.0) as client:
+                res = await client.post(
+                    fosta_url,
+                    headers={"Authorization": f"Bearer {fosta_key}", "Content-Type": "application/json"},
+                    json={
+                        "model": "gpt-4o-mini",
+                        "messages": [
+                            {"role": "system", "content": "Bạn là nhà sản xuất âm nhạc (Music Producer). Hãy gợi ý BPM, hợp âm, nhạc cụ và cấu trúc bài hát ngắn gọn bằng tiếng Việt."},
+                            {"role": "user", "content": f"Phối khí cho bài hát {req.genre} ({req.mood}):\n{req.lyrics}"},
+                        ],
+                    },
+                )
+                res.raise_for_status()
+                arrangement += res.json()["choices"][0]["message"]["content"]
+        except Exception:
+            arrangement += "BPM: 95 | Hợp âm gợi ý: C - G - Am - F | Nhịp 4/4."
+    else:
         arrangement += "BPM: 95 | Hợp âm gợi ý: C - G - Am - F | Nhịp 4/4."
 
     import base64
     out_mp3 = os.path.join(OUTPUT_DIR, f"song_{uuid.uuid4().hex[:8]}.mp3")
-    synth = VietVoiceSynthesizer(voice_id=req.voice_id, style=ProsodyStyle.PODCAST)
-    await synth.synthesize_async(pron_dict.apply(req.lyrics), out_mp3)
-    with open(out_mp3, "rb") as f:
-        b64_audio = base64.b64encode(f.read()).decode("ascii")
+    audio_data_url = None
+    try:
+        synth = VietVoiceSynthesizer(voice_id=req.voice_id, style=ProsodyStyle.PODCAST)
+        await synth.synthesize_async(pron_dict.apply(req.lyrics), out_mp3)
+        if os.path.exists(out_mp3):
+            with open(out_mp3, "rb") as f:
+                b64_audio = base64.b64encode(f.read()).decode("ascii")
+            audio_data_url = f"data:audio/mpeg;base64,{b64_audio}"
+    except Exception as e:
+        arrangement += f"\n\n(Lưu ý âm thanh: {e})"
+
     return {
         "arrangement": arrangement,
         "audio_file": os.path.basename(out_mp3),
-        "audio_data_url": f"data:audio/mpeg;base64,{b64_audio}",
+        "audio_data_url": audio_data_url,
     }
 
 

@@ -656,6 +656,13 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
   </div>
 
   <script>
+    function doSignOut() {
+      localStorage.removeItem('aniworld_user');
+      localStorage.removeItem('aniworld_role');
+      auth_gate.style.display = 'flex';
+      studio_launcher.style.display = 'flex';
+    }
+
     async function doAuth(mode) {
       auth_msg.innerText = 'Đang xử lý...';
       try {

@@ -72,6 +72,8 @@ def _ensure_user_schema(conn):
         conn.execute("ALTER TABLE users ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0")
     if "ai_quota" not in columns:
         conn.execute("ALTER TABLE users ADD COLUMN ai_quota INTEGER NOT NULL DEFAULT 50")
+    if "token_version" not in columns:
+        conn.execute("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0")
 
 
 def _hash_password(password: str) -> str:
@@ -95,9 +97,9 @@ def _verify_password(password: str, stored: str):
     return hmac.compare_digest(legacy, stored), True
 
 
-def _issue_session(username: str) -> str:
+def _issue_session(username: str, token_version: int = 0) -> str:
     now = int(time.time())
-    payload = {"sub": username, "iat": now, "exp": now + _SESSION_TTL_SECONDS}
+    payload = {"sub": username, "ver": token_version, "iat": now, "exp": now + _SESSION_TTL_SECONDS}
     body = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).rstrip(b"=")
     signature = hmac.new(_SESSION_SECRET.encode(), body, hashlib.sha256).digest()
     return body.decode() + "." + base64.urlsafe_b64encode(signature).decode().rstrip("=")
@@ -122,10 +124,10 @@ def _current_user(authorization: Optional[str] = Header(default=None)):
     with _db_connect() as conn:
         _ensure_tenant_schema(conn)
         row = conn.execute(
-            "SELECT username, role, COALESCE(is_locked, 0) AS is_locked FROM users WHERE username = ?",
+            "SELECT username, role, COALESCE(is_locked, 0) AS is_locked, COALESCE(token_version, 0) AS token_version FROM users WHERE username = ?",
             (username,),
         ).fetchone()
-    if not row or row["is_locked"]:
+    if not row or row["is_locked"] or int(payload.get("ver", -1)) != int(row["token_version"]):
         raise HTTPException(status_code=401, detail="Tài khoản không tồn tại hoặc đã bị khóa.")
     return {"username": row["username"], "role": row["role"]}
 
@@ -448,7 +450,7 @@ def auth_login(req: AuthRequest):
     with _db_connect() as conn:
         _ensure_user_schema(conn)
         row = conn.execute(
-            "SELECT password_hash, role, COALESCE(is_locked, 0) AS is_locked FROM users WHERE username = ?",
+            "SELECT password_hash, role, COALESCE(is_locked, 0) AS is_locked, COALESCE(token_version, 0) AS token_version FROM users WHERE username = ?",
             (u,),
         ).fetchone()
         if not row or row["is_locked"]:
@@ -459,13 +461,20 @@ def auth_login(req: AuthRequest):
         if legacy:
             conn.execute("UPDATE users SET password_hash = ? WHERE username = ?", (_hash_password(req.password), u))
         role = row["role"]
-    token = _issue_session(u)
+    token = _issue_session(u, int(row["token_version"]))
     return {"status": "ok", "username": u, "role": role, "access_token": token, "token_type": "bearer", "expires_in": _SESSION_TTL_SECONDS}
 
 
 @app.get("/api/auth/me")
 def auth_me(user=Depends(_current_user)):
     return user
+
+@app.post("/api/auth/logout")
+def auth_logout(user=Depends(_current_user)):
+    with _db_connect() as conn:
+        _ensure_user_schema(conn)
+        conn.execute("UPDATE users SET token_version = COALESCE(token_version, 0) + 1 WHERE username = ?", (user["username"],))
+    return {"status": "ok"}
 
 
 @app.get("/api/admin/users")
@@ -485,7 +494,7 @@ def admin_toggle_lock(username: str, user=Depends(_require_admin)):
     import sqlite3
     db_path = os.path.join(STUDIO_DATA_DIR, "studio.db")
     with sqlite3.connect(db_path) as conn:
-        conn.execute("UPDATE users SET is_locked = CASE WHEN COALESCE(is_locked, 0) = 0 THEN 1 ELSE 0 END WHERE username = ?", (username,))
+        conn.execute("UPDATE users SET is_locked = CASE WHEN COALESCE(is_locked, 0) = 0 THEN 1 ELSE 0 END, token_version = COALESCE(token_version, 0) + 1 WHERE username = ?", (username,))
     return {"status": "ok"}
 
 

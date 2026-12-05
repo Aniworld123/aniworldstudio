@@ -293,15 +293,36 @@ async def compose_music(req: MusicRequest):
 async def ai_chat(req: ChatRequest):
     if not req.message.strip():
         raise HTTPException(status_code=400, detail="Tin nhắn không được để trống.")
-    try:
-        reply = await ai_client.generate(
-            provider="fosta",
-            prompt=req.message,
-            system_prompt="Bạn là Trợ lý AI chuyên gia về giọng đọc, biên kịch và sản xuất âm thanh của VN Voice Studio. Trả lời bằng tiếng Việt ngắn gọn, thân thiện, chuyên nghiệp.",
-        )
-        return {"reply": reply, "source": "fosta"}
-    except Exception:
+    if req.model == "offline":
         return {"reply": offline_ai.direct_voice(req.message), "source": "offline"}
+
+    fosta_key = os.getenv("FOSTA_API_KEY", "").strip()
+    fosta_url = os.getenv("FOSTA_API_URL", "https://codex.fosta.app/v1").strip().rstrip("/")
+    if fosta_url.endswith("/v1"):
+        fosta_url += "/chat/completions"
+
+    if fosta_key:
+        try:
+            import httpx
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                res = await client.post(
+                    fosta_url,
+                    headers={"Authorization": f"Bearer {fosta_key}", "Content-Type": "application/json"},
+                    json={
+                        "model": req.model or "gpt-4o-mini",
+                        "messages": [
+                            {"role": "system", "content": "Bạn là Trợ lý AI chuyên gia về giọng đọc, biên kịch và sản xuất âm thanh của ANIWORLD STUDIO. Trả lời bằng tiếng Việt ngắn gọn, thân thiện."},
+                            {"role": "user", "content": req.message},
+                        ],
+                    },
+                )
+                res.raise_for_status()
+                data = res.json()
+                return {"reply": data["choices"][0]["message"]["content"], "source": "fosta"}
+        except Exception:
+            pass
+
+    return {"reply": offline_ai.direct_voice(req.message), "source": "offline"}
 
 
 @app.post("/api/ai/test")

@@ -58,7 +58,7 @@ This is the first infrastructure slice, **not a completed migration**. The exist
 - Existing admin bootstrap secret — never commit it.
 
 ## Deployment notes
-- Cloudflare Containers require a Workers Paid plan.
+- Cloudflare Containers require a Workers Paid plan. The current gateway uses the Durable Object Container API directly; Cloudflare deprecated the @cloudflare/containers wrapper package in December 2026.
 - First Container deployment may take several minutes to provision.
 - Container local filesystem is temporary runtime storage; do not rely on it for durable user data.
 - Use a staging Worker, separate staging R2 bucket, and staging database before production cutover.

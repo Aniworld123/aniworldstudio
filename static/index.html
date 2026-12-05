@@ -244,6 +244,14 @@
       <div class="nav-group">🎵 MUSIC STUDIO</div>
       <button class="nav-btn active" onclick="showTab('music_studio', this)">Sáng tác &amp; Tạo bài hát</button>
     </div>
+
+    <div id="nav_chat" style="display:none;">
+      <div class="nav-group">💬 AI CHAT</div>
+      <button class="nav-btn active" onclick="setChatMode('chat', this)">💬 Chat AI</button>
+      <button class="nav-btn" onclick="setChatMode('image', this)">🎨 Tạo ảnh</button>
+      <button class="nav-btn" onclick="setChatMode('article', this)">📝 Viết bài</button>
+      <button class="nav-btn" onclick="setChatMode('research', this)">🔬 Nghiên cứu</button>
+    </div>
   </aside>
 
   <main class="main">
@@ -702,12 +710,18 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       ).join('') || 'Chưa có tài khoản nào.';
     }
 
+    function setChatMode(mode, btn) {
+      if (document.getElementById('main_chat_mode')) main_chat_mode.value = mode;
+      showTab('chatbot', btn);
+    }
+
     function enterStudio(tabId) {
       studio_launcher.style.display = 'none';
       const isMusic = (tabId === 'music_studio');
       const isChat = (tabId === 'chatbot');
       nav_voice.style.display = (isMusic || isChat) ? 'none' : 'block';
       nav_music.style.display = isMusic ? 'block' : 'none';
+      if (document.getElementById('nav_chat')) nav_chat.style.display = isChat ? 'block' : 'none';
       showTab(tabId);
     }
 

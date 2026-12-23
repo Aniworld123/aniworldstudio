@@ -741,27 +741,28 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     }
 
-    // Tự gắn token đăng nhập vào mọi request /api/ và đưa về màn hình đăng nhập khi phiên hết hạn.
-    const _rawFetch = window.fetch.bind(window);
-    window.fetch = async (url, opts = {}) => {
-      const path = typeof url === 'string' ? url : url.url;
-      const isApi = path.startsWith('/api/');
-      if (isApi) {
-        const headers = new Headers(opts.headers || {});
-        const token = localStorage.getItem('aniworld_token');
-        if (token) headers.set('X-Auth-Token', token);
-        opts = { ...opts, headers };
+    // Attach the short-lived bearer token to every protected API request.
+    const _aniworldFetch = window.fetch.bind(window);
+    window.fetch = async (input, init = {}) => {
+      const requestUrl = typeof input === 'string' ? input : input.url;
+      const publicAuth = ['/api/auth/register', '/api/auth/login', '/api/auth/bootstrap-admin'];
+      const isProtected = requestUrl && requestUrl.startsWith('/api/') && !publicAuth.some(path => requestUrl.startsWith(path));
+      if (isProtected) {
+        const headers = new Headers(init.headers || (input instanceof Request ? input.headers : undefined));
+        const token = sessionStorage.getItem('aniworld_token');
+        if (token) headers.set('Authorization', 'Bearer ' + token);
+        init = { ...init, headers };
       }
-      const res = await _rawFetch(url, opts);
-      // Chỉ báo "hết hạn" khi thật sự đang có phiên; khách chưa đăng nhập thì màn hình đăng nhập đã hiện sẵn.
-      if (isApi && res.status === 401 && !path.startsWith('/api/auth/') && localStorage.getItem('aniworld_token')) {
+      const res = await _aniworldFetch(input, init);
+      if (isProtected && res.status === 401 && !requestUrl.startsWith('/api/auth/') && sessionStorage.getItem('aniworld_token')) {
         forceLogout('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
       }
       return res;
     };
 
     function forceLogout(message) {
-      ['aniworld_user', 'aniworld_role', 'aniworld_token'].forEach(k => localStorage.removeItem(k));
+      ['aniworld_user', 'aniworld_role'].forEach(k => localStorage.removeItem(k));
+      sessionStorage.removeItem('aniworld_token');
       if (document.getElementById('nav_admin_btn')) nav_admin_btn.style.display = 'none';
       if (document.getElementById('launcher_admin_btn')) launcher_admin_btn.style.display = 'none';
       auth_gate.style.display = 'flex';
@@ -816,23 +817,35 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       tts_player.play();
     }
 
-    function doSignOut() {
+    async function doSignOut() {
+      try { await fetch('/api/auth/logout', { method: 'POST' }); } catch (e) {}
       forceLogout('');
     }
 
     async function doAuth(mode) {
       auth_msg.innerText = 'Đang xử lý...';
       try {
-        const res = await fetch('/api/auth/' + mode, {
+        const credentials = { username: auth_user.value.trim(), password: auth_pass.value };
+        let res = await fetch('/api/auth/' + mode, {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ username: auth_user.value.trim(), password: auth_pass.value })
+          body: JSON.stringify(credentials)
         });
-        const data = await res.json();
+        let data = await res.json();
         if (!res.ok) { auth_msg.innerText = data.detail || 'Lỗi xác thực'; return; }
+        if (mode === 'register') {
+          res = await fetch('/api/auth/login', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(credentials)
+          });
+          data = await res.json();
+          if (!res.ok) { auth_msg.innerText = data.detail || 'Đăng ký thành công. Vui lòng đăng nhập.'; return; }
+        }
+        if (!data.access_token) { auth_msg.innerText = 'Máy chủ không cấp phiên đăng nhập. Vui lòng thử lại.'; return; }
+        sessionStorage.setItem('aniworld_token', data.access_token);
         localStorage.setItem('aniworld_user', data.username);
         localStorage.setItem('aniworld_role', data.role || 'user');
-        localStorage.setItem('aniworld_token', data.token);
         applyRole(data.role);
         auth_pass.value = '';
         auth_msg.innerText = '';
@@ -844,24 +857,23 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       }
     }
 
-    // Phiên cũ (chưa có token) phải đăng nhập lại; phiên có token thì hỏi server quyền thật của tài khoản.
+    // Có phiên thì hỏi server quyền thật của tài khoản; không có thì phải đăng nhập lại.
     document.addEventListener('DOMContentLoaded', async () => {
-      if (!localStorage.getItem('aniworld_token')) {
+      if (!sessionStorage.getItem('aniworld_token')) {
         if (localStorage.getItem('aniworld_user')) forceLogout('Vui lòng đăng nhập lại để tiếp tục.');
         return;
       }
-      auth_gate.style.display = 'none';
-      applyRole(localStorage.getItem('aniworld_role'));
       try {
         const res = await fetch('/api/auth/me');
-        if (res.ok) {
-          const me = await res.json();
-          localStorage.setItem('aniworld_role', me.role);
-          applyRole(me.role);
-        } else if (res.status === 403) {
-          forceLogout((await res.json()).detail);
-        }
-      } catch (e) { /* mất mạng: giữ nguyên giao diện */ }
+        if (!res.ok) return forceLogout('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
+        const me = await res.json();
+        localStorage.setItem('aniworld_user', me.username);
+        localStorage.setItem('aniworld_role', me.role);
+        applyRole(me.role);
+        auth_gate.style.display = 'none';
+      } catch (e) {
+        auth_msg.innerText = 'Lỗi kết nối, vui lòng tải lại trang.';
+      }
     });
 
     async function loadAdminUsers() {
@@ -1356,13 +1368,29 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       }
     });
 
+    // File cần token đăng nhập nên phải tải qua fetch, không gắn thẳng URL vào <audio>/<a>.
+    async function openHistoryFile(filename, download) {
+      const res = await fetch('/api/history/file/' + encodeURIComponent(filename));
+      if (!res.ok) return showToast('❌ File đã hết hạn hoặc bị xóa');
+      const url = URL.createObjectURL(await res.blob());
+      if (download) {
+        const a = document.createElement('a');
+        a.href = url; a.download = filename; a.click();
+        return;
+      }
+      tts_player.src = url;
+      tts_player.style.display = 'block';
+      tts_player.play();
+    }
+
     async function loadHistory() {
       const res = await fetch('/api/history');
       if (!res.ok) return;
       const data = await res.json();
       const html = data.map(h => {
-        const url = escapeHtml('/api/history/file/' + encodeURIComponent(h.filename));
-        return `<div class="list-item"><span><strong>${escapeHtml(h.voice_id)}</strong> — ${escapeHtml(h.text_preview)}... <small style="color:var(--muted)">(${escapeHtml(h.created_at)})</small></span><span style="display:flex;gap:6px;"><button class="btn btn-sec" style="margin:0;padding:0.25rem 0.6rem;font-size:0.8rem;" data-url="${url}" onclick="tts_player.src=this.dataset.url;tts_player.style.display='block';tts_player.play();">Nghe lại</button><a class="badge" href="${url}" download>Tải về</a></span></div>`;
+        const name = escapeHtml(h.filename);
+        const st = 'margin:0;padding:0.25rem 0.6rem;font-size:0.8rem;';
+        return `<div class="list-item"><span><strong>${escapeHtml(h.voice_id)}</strong> — ${escapeHtml(h.text_preview)}... <small style="color:var(--muted)">(${escapeHtml(h.created_at)})</small></span><span style="display:flex;gap:6px;"><button class="btn btn-sec" style="${st}" data-file="${name}" onclick="openHistoryFile(this.dataset.file, false)">Nghe lại</button><button class="btn btn-sec" style="${st}" data-file="${name}" onclick="openHistoryFile(this.dataset.file, true)">Tải về</button></span></div>`;
       }).join('') || 'Chưa có file nào được tạo.';
       if (document.getElementById('history_list')) history_list.innerHTML = html;
       if (document.getElementById('tts_history_list')) tts_history_list.innerHTML = html;
@@ -1385,7 +1413,7 @@ Chào mừng đến với VN Voice Studio Pro.</textarea>
       // Dọn key cũ của các provider đã bỏ (Google/Claude/GPT) khỏi trình duyệt
       ['google','claude','gpt','fosta'].forEach(p => localStorage.removeItem('api_key_' + p));
       ['fosta_url','fosta_model'].forEach(k => localStorage.removeItem(k));
-      if (localStorage.getItem('aniworld_token')) loadModels();
+      if (sessionStorage.getItem('aniworld_token')) loadModels();
     };
 
     function toggleLangMode() {

@@ -34,18 +34,23 @@ class RenderQueue:
                     progress INTEGER NOT NULL,
                     result TEXT,
                     error TEXT,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    owner_id TEXT
                 )
                 """
             )
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(render_jobs)")}
+            if "owner_id" not in columns:
+                conn.execute("ALTER TABLE render_jobs ADD COLUMN owner_id TEXT")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_render_jobs_owner ON render_jobs(owner_id, updated_at)")
 
-    def create_job(self, name: str) -> str:
+    def create_job(self, name: str, owner_id: str = None) -> str:
         job_id = uuid.uuid4().hex[:10]
         now = time.strftime("%Y-%m-%d %H:%M:%S")
         with self._connect() as conn:
             conn.execute(
-                "INSERT INTO render_jobs (id, name, status, progress, updated_at) VALUES (?, ?, 'pending', 0, ?)",
-                (job_id, name, now),
+                "INSERT INTO render_jobs (id, name, status, progress, updated_at, owner_id) VALUES (?, ?, 'pending', 0, ?, ?)",
+                (job_id, name, now, owner_id),
             )
         return job_id
 
@@ -76,24 +81,27 @@ class RenderQueue:
                         (str(e), now, job_id),
                     )
 
-    def enqueue(self, name: str, coro_fn: Callable[[str], Coroutine[Any, Any, Any]]) -> str:
-        job_id = self.create_job(name)
+    def enqueue(self, name: str, coro_fn: Callable[[str], Coroutine[Any, Any, Any]], owner_id: str = None) -> str:
+        job_id = self.create_job(name, owner_id)
         task = asyncio.create_task(self.run_job(job_id, coro_fn))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return job_id
 
-    async def run_now(self, name: str, coro_fn: Callable[[str], Coroutine[Any, Any, Any]]) -> str:
+    async def run_now(self, name: str, coro_fn: Callable[[str], Coroutine[Any, Any, Any]], owner_id: str = None) -> str:
         """Chạy job ngay trong request (dùng cho serverless, nơi không có tác vụ nền)."""
-        job_id = self.create_job(name)
+        job_id = self.create_job(name, owner_id)
         await self.run_job(job_id, coro_fn)
         return job_id
 
-    def get_job(self, job_id: str) -> Dict[str, Any]:
+    def get_job(self, job_id: str, owner_id: str = None) -> Dict[str, Any]:
         with self._connect() as conn:
-            row = conn.execute("SELECT * FROM render_jobs WHERE id = ?", (job_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM render_jobs WHERE id = ? AND owner_id = ?",
+                (job_id, owner_id),
+            ).fetchone()
             if not row:
-                return {"error": "Job không tồn tại"}
+                return None
             d = dict(row)
             if d.get("result"):
                 d["result"] = json.loads(d["result"])

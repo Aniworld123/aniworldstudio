@@ -16,6 +16,30 @@ All-in-One AI Creative & Entertainment Platform deployed at **[aniworldstudio.ve
 - **Frontend:** Vanilla HTML/CSS/JS, Three.js (`PCFSoftShadowMap`, `ACESFilmicToneMapping`), Web Audio API
 - **Deployment:** Vercel Serverless + GitHub Actions
 
+## Cấu hình (biến môi trường)
+
+| Biến | Bắt buộc | Ý nghĩa |
+|---|---|---|
+| `APP_SESSION_SECRET` | **Có** trên Vercel | Khoá ký phiên đăng nhập (chuỗi ngẫu nhiên dài). Thiếu thì người dùng bị đăng xuất mỗi khi máy chủ khởi động lại. |
+| `ADMIN_BOOTSTRAP_TOKEN` | Khi tạo Admin | Mã dùng một lần để tạo Admin đầu tiên qua `POST /api/auth/bootstrap-admin`. Xoá biến này sau khi tạo xong. Xem `docs/UPGRADE_2.0.md`. |
+| `FOSTA_API_KEY`, `FOSTA_BASE_URL`, `FOSTA_MODEL` | Không | Kết nối AI online; thiếu thì dùng Offline AI. |
+| `STUDIO_DATA_DIR` | Không | Thư mục chứa SQLite, audio, từ điển. |
+
+Tạo `APP_SESSION_SECRET`:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+> ⚠️ Trên Vercel, database nằm ở `/tmp` và **bị xoá khi instance khởi động lại** (tài khoản đã đăng ký, dự án, lịch sử). Muốn lưu bền cần chuyển sang database online (Turso, Supabase/Postgres…).
+
+## Chạy test
+
+```bash
+pip install -r requirements.txt pytest
+pytest -q
+```
+
 ## Contact
 
 - **Author:** Aniworld (`ductin117@gmail.com`)

@@ -80,16 +80,24 @@ class VietVoiceSynthesizer:
                 )
                 await communicate.save(seg_mp3)
                 temp_files.append(seg_mp3)
-            except Exception:
-                # Offline fallback: dùng pyttsx3 -> WAV -> chuẩn hóa qua FFmpeg
-                import pyttsx3
-                engine = pyttsx3.init()
+            except Exception as edge_error:
+                # Offline fallback: dùng pyttsx3 -> WAV. Không có pyttsx3 (vd: Vercel) thì báo lỗi gốc.
+                try:
+                    import pyttsx3
+                    engine = pyttsx3.init()
+                except Exception:
+                    for tf in temp_files:
+                        if os.path.exists(tf):
+                            os.remove(tf)
+                    raise RuntimeError(f"Dịch vụ giọng đọc online lỗi và không có giọng offline: {edge_error}") from edge_error
                 tmp_wav = f"{output_path}.offline_{idx}.wav"
                 engine.save_to_file(seg_text, tmp_wav)
                 engine.runAndWait()
                 if os.path.exists(tmp_wav):
                     temp_files.append(tmp_wav)
 
+        if not temp_files:
+            raise RuntimeError("Không tạo được đoạn âm thanh nào.")
         if len(temp_files) == 1:
             import shutil
             shutil.move(temp_files[0], output_path)
